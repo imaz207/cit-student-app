@@ -38,11 +38,11 @@ pub const PRESETS: &[ProviderPreset] = &[
     ProviderPreset {
         id: "token-harbor",
         label_ar: "Token Harbor",
-        description_ar: "مزوّد متوافق مع OpenAI. أدخل عنوان الخدمة (Base URL) واسم الموديل من لوحة Token Harbor.",
-        default_base_url: "",
-        default_model: "",
-        needs_base_url: true,
-        key_placeholder: "مفتاح Token Harbor",
+        description_ar: "مزوّد متوافق مع OpenAI. الإعدادات الافتراضية جاهزة (https://tokenharbor.ai/v1 وموديل DeepSeek V4.1 Flash المجاني) — يكفي إدخال مفتاح API.",
+        default_base_url: "https://tokenharbor.ai/v1",
+        default_model: "deepseek-v4.1-flash:free",
+        needs_base_url: false,
+        key_placeholder: "thk_live_...",
     },
     ProviderPreset {
         id: "openai-compatible",

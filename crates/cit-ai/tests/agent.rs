@@ -517,10 +517,13 @@ async fn not_configured_and_validation_errors_emit_error_without_creating_conver
     assert!(service.list_conversations("acc_test").unwrap().is_empty());
     assert!(server.received_requests().await.unwrap().is_empty());
 
-    // Missing base URL.
-    service.save_api_key(&settings.provider_id, "sk-x").unwrap();
+    // Missing base URL (use a preset that has no default URL; presets with a
+    // default URL fill it when settings are loaded).
+    service.save_api_key("openai-compatible", "sk-x").unwrap();
     let mut bad = settings.clone();
+    bad.provider_id = "openai-compatible".into();
     bad.base_url = String::new();
+    bad.model = "some-model".into();
     service.save_settings(&bad).unwrap();
     let (tx, mut rx) = unbounded_channel();
     service
@@ -947,4 +950,38 @@ async fn settings_keys_connection_test_and_unredacted_mode() {
     let block = body["messages"][1]["content"].as_str().unwrap();
     assert!(block.contains("طالب تجريبي"));
     assert!(block.contains("999999999"));
+
+    // The default Token Harbor preset ships its base URL and free model, and
+    // rows saved before those defaults existed are upgraded when loaded.
+    let def = AiSettings::default();
+    assert_eq!(def.provider_id, "token-harbor");
+    assert_eq!(def.base_url, "https://tokenharbor.ai/v1");
+    assert_eq!(def.model, "deepseek-v4.1-flash:free");
+    assert!(!AssistantService::presets()[0].needs_base_url);
+
+    let rig3 = make_rig().await;
+    let legacy = AiSettings {
+        base_url: "  ".into(),
+        model: String::new(),
+        ..Default::default()
+    };
+    rig3.service.save_settings(&legacy).unwrap();
+    let loaded = rig3.service.settings();
+    assert_eq!(loaded.base_url, "https://tokenharbor.ai/v1");
+    assert_eq!(loaded.model, "deepseek-v4.1-flash:free");
+    assert_eq!(
+        rig3.service.api_key("token-harbor").unwrap().as_deref(),
+        Some("sk-test")
+    );
+
+    // A bare Token Harbor site URL is healed to the /v1 API base.
+    let bare = AiSettings {
+        base_url: "https://tokenharbor.ai/".into(),
+        model: "  ".into(),
+        ..Default::default()
+    };
+    rig3.service.save_settings(&bare).unwrap();
+    let healed = rig3.service.settings();
+    assert_eq!(healed.base_url, "https://tokenharbor.ai/v1");
+    assert_eq!(healed.model, "deepseek-v4.1-flash:free");
 }

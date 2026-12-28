@@ -11,7 +11,7 @@
 
 | id | ملاحظات |
 | --- | --- |
-| `token-harbor` | الافتراضي. يحتاج من المستخدم: Base URL والموديل والمفتاح. |
+| `token-harbor` | الافتراضي. Base URL: `https://tokenharbor.ai/v1`، والموديل: `deepseek-v4.1-flash:free` (DeepSeek V4.1 Flash — الحصة المجانية، بدون فوترة). يكفي إدخال مفتاح API. |
 | `openai-compatible` | لأي مزوّد متوافق (OpenRouter، Groq، Together، Ollama…). |
 | `openai` | OpenAI الرسمي: `https://api.openai.com/v1`، الموديل الافتراضي `gpt-4o-mini`. |
 
@@ -133,10 +133,14 @@
 
 ## تجربة المزوّد الحقيقي (Token Harbor)
 
-المطلوب من المستخدم: **Base URL** و**اسم الموديل** (من لوحة Token Harbor) ومفتاح API.
-حتى تتوفر هذه القيم، كل اختبارات المزوّد تجري على خوادم wiremock محلية (بث SSE، JSON عادي، أخطاء 400/401/404/429، انقسام UTF-8 عبر الحزم، الإلغاء).
+- **Base URL**: `https://tokenharbor.ai/v1` (مضبوط افتراضياً في الإعداد الجاهز `token-harbor`).
+- **الموديل الافتراضي**: `deepseek-v4.1-flash:free` — «DeepSeek V4.1 Flash (Free)»: حصة مجانية بدون فوترة، سياق 1M، ويدعم استدعاء الأدوات.
+- **المطلوب من المستخدم**: مفتاح API فقط (يبدأ بـ `thk_live_...`) من لوحة Token Harbor ← يُدخل في شاشة الإعدادات (أو `--ai-api-key` للـ CLI)، ولا يُشارك في المحادثات.
+- حدود الحصة المجانية موضحة في صفحة Rate limits بوثائق Token Harbor.
+- الإعدادات القديمة المحفوظة بحقول Base URL/الموديل فارغة تُكمَّل تلقائياً من الإعداد الجاهز عند التحميل (`AssistantService::settings`).
+- اختبارات المزوّد الآلية تجري على خوادم wiremock محلية (بث SSE، JSON عادي، أخطاء 400/401/404/429، انقسام UTF-8 عبر الحزم، الإلغاء).
 
 ```powershell
-cit-cli ai-config --ai-base-url https://<token-harbor-host>/v1 --ai-model <model> --ai-api-key <key>
+cit-cli ai-config --ai-api-key <key>
 cit-cli ask "لخص وضعي الدراسي"
 ```

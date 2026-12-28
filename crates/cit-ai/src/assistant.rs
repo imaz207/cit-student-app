@@ -62,6 +62,26 @@ impl AssistantService {
         if settings.provider_id.trim().is_empty() {
             settings.provider_id = crate::settings::DEFAULT_PROVIDER_ID.to_string();
         }
+        // Upgrade rows saved before the preset shipped defaults: fill a missing
+        // base URL / model from the selected provider preset.
+        if let Some(preset) = crate::settings::preset(settings.provider_id.trim()) {
+            let base = settings.base_url.trim().trim_end_matches('/');
+            // Token Harbor's OpenAI-compatible API lives under /v1; the bare
+            // site URL serves the HTML catalog instead of JSON, so heal it.
+            let bare_token_harbor = preset.id == "token-harbor"
+                && matches!(
+                    base,
+                    "https://tokenharbor.ai" | "https://www.tokenharbor.ai"
+                );
+            if !preset.default_base_url.is_empty()
+                && (bare_token_harbor || settings.base_url.trim().is_empty())
+            {
+                settings.base_url = preset.default_base_url.to_string();
+            }
+            if settings.model.trim().is_empty() && !preset.default_model.is_empty() {
+                settings.model = preset.default_model.to_string();
+            }
+        }
         settings
     }
 
