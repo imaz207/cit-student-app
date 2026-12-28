@@ -1,0 +1,1218 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import { toApiError } from '../api';
+  import { app } from '../stores/app.svelte';
+  import { assistant } from '../stores/assistant.svelte';
+  import { formatRelativeShort, TOOL_LABELS } from '../format';
+  import { renderMarkdown } from '../markdown';
+  import type { Conversation } from '../types';
+  import Icon from './Icon.svelte';
+
+  const suggestions = [
+    'ما هو جدول محاضراتي اليوم؟',
+    'متى امتحاناتي القادمة؟ وكم بقي عليها؟',
+    'لخّص حالتي في الحضور والغياب.',
+    'ما هي المقررات المسجلة هذا الفصل؟',
+    'كم وحدة أنجزت وما هو معدلي التراكمي؟',
+    'افتح لي صفحة المقررات',
+  ];
+
+  let input = $state('');
+  let textarea = $state<HTMLTextAreaElement | null>(null);
+  let scroller = $state<HTMLDivElement | null>(null);
+  let stick = true;
+
+  let editingId = $state<string | null>(null);
+  let editTitle = $state('');
+  let confirmId = $state<string | null>(null);
+  let actionError = $state<string | null>(null);
+
+  const ready = $derived(assistant.configured);
+  const convs = $derived(
+    [...assistant.conversations].sort((a, b) => b.updatedAt - a.updatedAt),
+  );
+  const title = $derived(assistant.currentConversation?.title ?? 'محادثة جديدة');
+
+  // A scalar that changes whenever the timeline content changes (including
+  // streamed characters) so the auto-scroll effect can react to it.
+  const scrollSignal = $derived.by(() => {
+    const parts: string[] = [String(assistant.timeline.length)];
+    for (const it of assistant.timeline) {
+      if (it.kind === 'assistant') {
+        parts.push(`${it.content.length}:${it.streaming ? 1 : 0}:${it.cancelled ? 1 : 0}`);
+      } else if (it.kind === 'tool') {
+        parts.push(`${it.status}:${it.summary.length}`);
+      }
+    }
+    return parts.join('|');
+  });
+
+  let lastConv: string | null | undefined = undefined;
+
+  $effect(() => {
+    const id = assistant.currentId;
+    if (id !== lastConv) {
+      lastConv = id;
+      stick = true;
+      void tick().then(() => {
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      });
+    }
+  });
+
+  $effect(() => {
+    void scrollSignal;
+    if (stick) {
+      void tick().then(() => {
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      });
+    }
+  });
+
+  function scrollToBottom(force = false): void {
+    if (force) stick = true;
+    void tick().then(() => {
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    });
+  }
+
+  function onScroll(): void {
+    const el = scroller;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stick = dist < 90;
+  }
+
+  function resizeInput(): void {
+    const el = textarea;
+    if (!el) return;
+    el.style.height = 'auto';
+    const max = 168;
+    const next = Math.min(el.scrollHeight, max);
+    el.style.height = `${next}px`;
+    el.style.overflowY = el.scrollHeight > max ? 'auto' : 'hidden';
+  }
+
+  async function send(raw?: string): Promise<void> {
+    const content = (raw ?? input).trim();
+    if (!content || assistant.streaming || !assistant.configured) return;
+    if (raw === undefined) {
+      input = '';
+      void tick().then(resizeInput);
+    }
+    actionError = null;
+    stick = true;
+    await assistant.send(content);
+    textarea?.focus();
+  }
+
+  function onKeydown(e: KeyboardEvent): void {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      void send();
+    }
+  }
+
+  function newChat(): void {
+    if (assistant.streaming) return;
+    assistant.newConversation();
+    actionError = null;
+    editingId = null;
+    confirmId = null;
+    scrollToBottom(true);
+    textarea?.focus();
+  }
+
+  function openConv(id: string): void {
+    if (assistant.streaming || assistant.loadingMessages) return;
+    if (id === assistant.currentId) return;
+    editingId = null;
+    confirmId = null;
+    actionError = null;
+    void assistant.openConversation(id);
+  }
+
+  function focusSelect(node: HTMLInputElement): void {
+    queueMicrotask(() => {
+      node.focus();
+      node.select();
+    });
+  }
+
+  function startRename(c: Conversation): void {
+    editingId = c.id;
+    editTitle = c.title;
+    confirmId = null;
+  }
+
+  async function commitRename(c: Conversation): Promise<void> {
+    if (editingId !== c.id) return;
+    editingId = null;
+    const next = editTitle.trim();
+    if (!next || next === c.title) return;
+    try {
+      await assistant.renameConversation(c.id, next);
+    } catch (e) {
+      actionError = toApiError(e).message;
+    }
+  }
+
+  function cancelRename(): void {
+    editingId = null;
+  }
+
+  function onRenameKey(e: KeyboardEvent, c: Conversation): void {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void commitRename(c);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelRename();
+    }
+  }
+
+  async function removeConv(c: Conversation): Promise<void> {
+    confirmId = null;
+    actionError = null;
+    try {
+      await assistant.deleteConversation(c.id);
+    } catch (e) {
+      actionError = toApiError(e).message;
+    }
+  }
+
+  function openSettings(): void {
+    app.go('settings');
+  }
+</script>
+
+<div class="assistant">
+  <aside class="conv-panel" aria-label="المحادثات">
+    <div class="cp-head">
+      <div class="cp-title"><Icon name="folder" size={16} /> المحادثات</div>
+      <button
+        type="button"
+        class="btn btn-soft btn-sm"
+        onclick={newChat}
+        disabled={assistant.streaming}
+        title="بدء محادثة جديدة"
+      >
+        <Icon name="plus" size={15} /> جديدة
+      </button>
+    </div>
+
+    <div class="conv-list">
+      {#if convs.length === 0}
+        <div class="conv-empty small">
+          لا توجد محادثات بعد.
+          <br />
+          ابدأ بسؤال المساعد عن بياناتك.
+        </div>
+      {/if}
+
+      {#each convs as c (c.id)}
+        {let active = $derived(assistant.currentId === c.id)}
+        <div class={{ 'conv-item': true, active }}>
+          {#if editingId === c.id}
+            <input
+              class="input input-sm rename-input"
+              bind:value={editTitle}
+              {@attach focusSelect}
+              onkeydown={(e) => onRenameKey(e, c)}
+              onblur={() => commitRename(c)}
+              aria-label="اسم المحادثة"
+              maxlength="120"
+            />
+          {:else}
+            <button
+              type="button"
+              class="conv-main"
+              onclick={() => openConv(c.id)}
+              title={c.title}
+              disabled={assistant.streaming && !active}
+            >
+              <span class="conv-title">{c.title || 'محادثة'}</span>
+              <span class="conv-time">{formatRelativeShort(c.updatedAt)}</span>
+            </button>
+
+            {#if confirmId === c.id}
+              <div class="conv-confirm">
+                <button type="button" class="btn btn-danger btn-sm" onclick={() => removeConv(c)}>
+                  حذف
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  onclick={() => (confirmId = null)}
+                  title="إلغاء"
+                  aria-label="إلغاء الحذف"
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              </div>
+            {:else}
+              <div class="conv-actions">
+                <button
+                  type="button"
+                  class="icon-btn"
+                  onclick={() => startRename(c)}
+                  title="إعادة تسمية"
+                  aria-label="إعادة تسمية المحادثة"
+                >
+                  <Icon name="edit" size={14} />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn danger"
+                  onclick={() => (confirmId = c.id)}
+                  title="حذف المحادثة"
+                  aria-label="حذف المحادثة"
+                  disabled={assistant.streaming && active}
+                >
+                  <Icon name="trash" size={14} />
+                </button>
+              </div>
+            {/if}
+          {/if}
+        </div>
+      {/each}
+    </div>
+  </aside>
+
+  <section class="chat" aria-label="محادثة المساعد">
+    <header class="chat-head">
+      <div class="chat-title-wrap">
+        <div class="chat-title">{title}</div>
+        {#if assistant.settings.model}
+          <span class="chip chat-model ltr" title="الموديل المستخدم">{assistant.settings.model}</span>
+        {/if}
+      </div>
+      <button
+        type="button"
+        class="btn btn-ghost btn-sm"
+        onclick={newChat}
+        disabled={assistant.streaming}
+        title="محادثة جديدة"
+      >
+        <Icon name="plus" size={15} /> محادثة جديدة
+      </button>
+    </header>
+
+    <div class="thread" bind:this={scroller} onscroll={onScroll}>
+      {#if !assistant.settingsLoaded && !assistant.loaded}
+        <div class="center-load"><span class="spinner"></span></div>
+      {:else if assistant.timeline.length === 0}
+        {#if !ready}
+          <div class="setup-wrap">
+            <div class="setup-card">
+              <div class="setup-icon"><Icon name="sparkles" size={30} /></div>
+              <h2>فعّل المساعد الذكي</h2>
+              <p class="muted">
+                المساعد يقرأ بياناتك الدراسية من التطبيق ويجيبك عنها بالعربية، ويمكنه فتح الشاشات
+                وتحديث البيانات. أنت تستخدم مفتاحك الخاص.
+              </p>
+              <ol class="setup-steps">
+                <li>
+                  <span>1</span>
+                  <div>
+                    <strong>اختر المزوّد</strong> وأدخل عنوان الخدمة (Base URL) واسم الموديل من
+                    إعدادات المساعد.
+                  </div>
+                </li>
+                <li>
+                  <span>2</span>
+                  <div>
+                    <strong>ألصق مفتاح API الخاص بك</strong> — يُحفظ في Windows Credential Manager
+                    ولا يُرسل إلا إلى مزوّدك.
+                  </div>
+                </li>
+                <li>
+                  <span>3</span>
+                  <div><strong>اختبر الاتصال واحفظ</strong> ثم عُد إلى هنا وابدأ السؤال.</div>
+                </li>
+              </ol>
+              <button type="button" class="btn btn-primary" onclick={openSettings}>
+                <Icon name="settings" size={17} /> فتح إعدادات المساعد
+              </button>
+            </div>
+          </div>
+        {:else}
+          <div class="welcome">
+            <div class="welcome-icon"><Icon name="sparkles" size={30} /></div>
+            <h2>كيف أساعدك اليوم؟</h2>
+            <p class="muted">
+              اسألني عن جدولك، امتحاناتك، مقرراتك، حضورك، أو درجاتك — ويمكنني أيضاً فتح الشاشات
+              وتحديث البيانات من المنظومة.
+            </p>
+            <div class="suggestion-grid">
+              {#each suggestions as s (s)}
+                <button type="button" class="suggestion" onclick={() => send(s)}>
+                  <span>{s}</span>
+                  <Icon name="arrow-right" size={15} />
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+      {:else}
+        <div class="thread-inner">
+          {#each assistant.timeline as item (item.id)}
+            {#if item.kind === 'user'}
+              <div class="msg-row user-row">
+                <div class={{ 'user-bubble': true, 'is-pending': item.pending }}>{item.content}</div>
+              </div>
+            {:else if item.kind === 'assistant'}
+              <div class="msg-row assistant-row">
+                <div class="avatar-ai"><Icon name="sparkles" size={16} /></div>
+                <div class="assistant-body">
+                  <div class={{ 'assistant-bubble': true, 'is-streaming': item.streaming }}>
+                    {#if item.content}
+                      <div class="md">{@html renderMarkdown(item.content)}</div>
+                    {:else if item.streaming}
+                      <div class="typing" aria-label="جارٍ توليد الرد">
+                        <span></span><span></span><span></span>
+                      </div>
+                    {/if}
+                    {#if item.streaming && item.content}
+                      <span class="caret"></span>
+                    {/if}
+                  </div>
+                  {#if item.cancelled || item.fallback}
+                    <div class="msg-tags">
+                      {#if item.cancelled}
+                        <span class="chip"><Icon name="stop" size={11} /> تم إيقاف التوليد</span>
+                      {/if}
+                      {#if item.fallback}
+                        <span class="chip chip-warn" title="لم يستخدم المساعد الأدوات في هذا الرد">
+                          وضع السياق المختصر
+                        </span>
+                      {/if}
+                    </div>
+                  {/if}
+                </div>
+              </div>
+            {:else if item.kind === 'tool'}
+              <div class="msg-row tool-row">
+                <div
+                  class={{ 'tool-card': true, 'is-running': item.status === 'running', 'is-done': item.status === 'done', 'is-error': item.status === 'error' }}
+                >
+                  <div class="tool-ic">
+                    {#if item.status === 'running'}
+                      <span class="spinner spinner-sm"></span>
+                    {:else if item.status === 'done'}
+                      <Icon name="check" size={15} />
+                    {:else}
+                      <Icon name="x" size={15} />
+                    {/if}
+                  </div>
+                  <div class="tool-body">
+                    <div class="tool-top">
+                      <span class="tool-label">
+                        {item.label || TOOL_LABELS[item.name] || item.name}
+                      </span>
+                      <span class="tool-name ltr">{item.name}</span>
+                    </div>
+                    {#if item.summary}
+                      <div class="tool-summary">{item.summary}</div>
+                    {/if}
+                  </div>
+                </div>
+              </div>
+            {:else if item.kind === 'error'}
+              <div class="msg-row error-row">
+                <div class="error-card" role="alert">
+                  <Icon name="alert" size={18} />
+                  <div>
+                    <div class="error-msg">{item.message}</div>
+                    {#if item.code}
+                      <div class="error-code ltr">{item.code}</div>
+                    {/if}
+                  </div>
+                </div>
+              </div>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    {#if actionError}
+      <div class="action-error" role="alert">
+        <Icon name="alert" size={15} />
+        <span>{actionError}</span>
+        <button
+          type="button"
+          class="icon-btn"
+          onclick={() => (actionError = null)}
+          aria-label="إغلاق التنبيه"
+        >
+          <Icon name="x" size={13} />
+        </button>
+      </div>
+    {/if}
+
+    <footer class="composer-wrap">
+      {#if !ready}
+        <div class="composer-warning">
+          <Icon name="info" size={16} />
+          <span>المساعد غير مفعّل بعد. أضف المزوّد والمفتاح من الإعدادات لبدء المحادثة.</span>
+          <button type="button" class="btn btn-soft btn-sm" onclick={openSettings}>
+            الإعدادات
+          </button>
+        </div>
+      {:else}
+        <form
+          class="composer"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+        >
+          <textarea
+            class="composer-input"
+            bind:this={textarea}
+            bind:value={input}
+            oninput={resizeInput}
+            onkeydown={onKeydown}
+            rows="1"
+            placeholder="اكتب سؤالك عن بياناتك الدراسية…"
+            aria-label="رسالة المساعد"
+          ></textarea>
+
+          {#if assistant.streaming}
+            <button
+              type="button"
+              class="btn btn-outline btn-icon composer-btn"
+              onclick={() => assistant.cancel()}
+              disabled={assistant.stopping}
+              title={assistant.stopping ? 'جارٍ الإيقاف…' : 'إيقاف التوليد'}
+              aria-label="إيقاف التوليد"
+            >
+              {#if assistant.stopping}
+                <span class="spinner spinner-sm"></span>
+              {:else}
+                <Icon name="stop" size={16} />
+              {/if}
+            </button>
+          {:else}
+            <button
+              type="submit"
+              class="btn btn-primary btn-icon composer-btn"
+              disabled={!input.trim()}
+              title="إرسال (Enter)"
+              aria-label="إرسال"
+            >
+              <span class="flip"><Icon name="send" size={17} /></span>
+            </button>
+          {/if}
+        </form>
+
+        <div class="composer-hint">
+          <span>Enter للإرسال • Shift+Enter لسطر جديد</span>
+          {#if assistant.settings.supportsTools === false}
+            <span class="hint-warn">
+              <Icon name="info" size={13} /> المزوّد لا يدعم الأدوات — يعمل المساعد بوضع السياق
+              المختصر.
+            </span>
+          {:else if assistant.settings.redactPersonal}
+            <span class="hint-ok">
+              <Icon name="shield" size={13} /> البيانات الشخصية مخفية قبل الإرسال.
+            </span>
+          {:else}
+            <span class="hint-warn">
+              <Icon name="shield" size={13} /> إخفاء البيانات الشخصية متوقف.
+            </span>
+          {/if}
+        </div>
+      {/if}
+    </footer>
+  </section>
+</div>
+
+<style>
+  .assistant {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* ------------------------------------------------------- conversations */
+  .conv-panel {
+    flex: none;
+    width: 228px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: color-mix(in srgb, var(--bg-soft) 55%, var(--bg));
+    border-inline-end: 1px solid var(--border);
+  }
+  .cp-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 14px 12px 10px;
+  }
+  .cp-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .cp-title :global(.icon) {
+    color: var(--accent);
+  }
+  .conv-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 8px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .conv-empty {
+    padding: 22px 8px;
+    text-align: center;
+    color: var(--text-faint);
+    line-height: 1.9;
+  }
+  .conv-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 5px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+  }
+  .conv-item:hover {
+    background: var(--bg-hover);
+  }
+  .conv-item.active {
+    background: var(--bg-elevated);
+    border-color: var(--border);
+    box-shadow: var(--shadow-sm);
+  }
+  .conv-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 3px 6px;
+    border: none;
+    background: transparent;
+    text-align: start;
+    color: inherit;
+  }
+  .conv-main:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .conv-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .conv-time {
+    font-size: 10.5px;
+    color: var(--text-faint);
+  }
+  .conv-actions {
+    flex: none;
+    display: flex;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+  .conv-item:hover .conv-actions,
+  .conv-item.active .conv-actions,
+  .conv-item:focus-within .conv-actions {
+    opacity: 1;
+  }
+  .conv-confirm {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .rename-input {
+    flex: 1;
+    min-width: 0;
+  }
+  .icon-btn {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-faint);
+    transition:
+      background-color 0.12s ease,
+      color 0.12s ease;
+  }
+  .icon-btn:hover:not(:disabled) {
+    background: var(--bg-soft-2);
+    color: var(--text);
+  }
+  .icon-btn.danger:hover:not(:disabled) {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .icon-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  /* ---------------------------------------------------------------- chat */
+  .chat {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+  .chat-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 56px;
+    padding: 10px 22px;
+    border-bottom: 1px solid var(--border);
+  }
+  .chat-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .chat-title {
+    font-size: 14.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chat-model {
+    display: inline-block;
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    flex: none;
+  }
+
+  .thread {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 20px 24px;
+  }
+  .center-load {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    color: var(--accent);
+  }
+  .thread-inner {
+    flex: 1 0 auto;
+    width: 100%;
+    max-width: 840px;
+    margin-inline: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .welcome,
+  .setup-wrap {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 16px 0;
+  }
+  .welcome-icon,
+  .setup-icon {
+    width: 64px;
+    height: 64px;
+    border-radius: 20px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, #fb923c, #d9520a);
+    color: #fff;
+    box-shadow: 0 16px 36px -16px rgba(217, 82, 10, 0.7);
+    margin-bottom: 14px;
+  }
+  .welcome h2,
+  .setup-card h2 {
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 1.4;
+  }
+  .welcome p {
+    max-width: 540px;
+    margin-top: 6px;
+    font-size: 14px;
+    line-height: 1.9;
+  }
+  .suggestion-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 8px;
+    width: 100%;
+    max-width: 640px;
+    margin-top: 22px;
+  }
+  .suggestion {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.6;
+    text-align: start;
+    box-shadow: var(--shadow-sm);
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease,
+      transform 0.12s ease;
+  }
+  .suggestion:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    transform: translateY(-1px);
+  }
+  .suggestion :global(.icon) {
+    flex: none;
+    color: var(--accent);
+    transform: scaleX(-1);
+  }
+
+  .setup-card {
+    max-width: 570px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 28px 26px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    box-shadow: var(--shadow-md);
+  }
+  .setup-card p {
+    font-size: 13.5px;
+    line-height: 1.9;
+  }
+  .setup-steps {
+    list-style: none;
+    margin: 8px 0 8px;
+    padding: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    text-align: start;
+  }
+  .setup-steps li {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--text-muted);
+    line-height: 1.75;
+  }
+  .setup-steps li > span {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 800;
+  }
+  .setup-steps strong {
+    color: var(--text);
+  }
+
+  /* ------------------------------------------------------------ messages */
+  .msg-row {
+    display: flex;
+    width: 100%;
+    animation: fade-in 0.2s ease;
+  }
+  .user-row {
+    justify-content: flex-start;
+  }
+  .user-bubble {
+    max-width: 82%;
+    padding: 10px 15px;
+    border-radius: 16px;
+    border-start-start-radius: 5px;
+    background: var(--accent-soft);
+    border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+    color: var(--text);
+    font-size: 14.5px;
+    line-height: 1.8;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .user-bubble.is-pending {
+    opacity: 0.75;
+  }
+
+  .assistant-row {
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .avatar-ai {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border-radius: 11px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, #fb923c, #d9520a);
+    color: #fff;
+    box-shadow: 0 8px 18px -10px rgba(217, 82, 10, 0.8);
+    margin-top: 2px;
+  }
+  .assistant-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .assistant-bubble {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    padding: 11px 16px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    border-start-start-radius: 5px;
+    box-shadow: var(--shadow-sm);
+  }
+  .assistant-bubble.is-streaming {
+    border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  }
+  .typing {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 2px;
+  }
+  .typing span {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-faint);
+    animation: typing-bounce 1.2s ease-in-out infinite;
+  }
+  .typing span:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  .typing span:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+  .caret {
+    display: inline-block;
+    width: 7px;
+    height: 15px;
+    margin-inline-start: 3px;
+    vertical-align: -2px;
+    border-radius: 2px;
+    background: var(--accent);
+    animation: caret-blink 0.9s steps(2, start) infinite;
+  }
+  .msg-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tool-row {
+    padding-inline-start: 42px;
+  }
+  .tool-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: fit-content;
+    max-width: 580px;
+    padding: 9px 12px;
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .tool-ic {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+  }
+  .tool-card.is-running .tool-ic {
+    color: var(--accent);
+  }
+  .tool-card.is-done .tool-ic {
+    color: var(--success);
+  }
+  .tool-card.is-error .tool-ic {
+    color: var(--danger);
+  }
+  .tool-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .tool-top {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .tool-label {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .tool-name {
+    font-family: Consolas, 'Courier New', monospace;
+    font-size: 10.5px;
+    color: var(--text-faint);
+  }
+  .tool-summary {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+
+  .error-row {
+    padding-inline-start: 42px;
+  }
+  .error-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: fit-content;
+    max-width: 620px;
+    padding: 11px 14px;
+    border-radius: 12px;
+    background: var(--danger-soft);
+    border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
+    color: var(--danger);
+    font-size: 13.5px;
+    line-height: 1.75;
+  }
+  .error-card :global(.icon) {
+    flex: none;
+    margin-top: 3px;
+  }
+  .error-msg {
+    overflow-wrap: anywhere;
+  }
+  .error-code {
+    margin-top: 2px;
+    font-family: Consolas, 'Courier New', monospace;
+    font-size: 10.5px;
+    opacity: 0.75;
+  }
+
+  .action-error {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 22px 4px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+  .action-error > span {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* ------------------------------------------------------------ composer */
+  .composer-wrap {
+    flex: none;
+    padding: 12px 22px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .composer {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    width: 100%;
+    max-width: 840px;
+    margin-inline: auto;
+    padding: 7px 8px 7px 14px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    box-shadow: var(--shadow-sm);
+    transition:
+      border-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  .composer:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+  }
+  .composer-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 26px;
+    max-height: 168px;
+    padding: 8px 2px;
+    border: none;
+    outline: none;
+    background: transparent;
+    resize: none;
+    font-size: 14.5px;
+    line-height: 1.7;
+    color: var(--text);
+    scrollbar-width: thin;
+  }
+  .composer-input::placeholder {
+    color: var(--text-faint);
+  }
+  .composer-btn {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+  }
+  .flip {
+    display: inline-flex;
+    transform: scaleX(-1);
+  }
+  .composer-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    width: 100%;
+    max-width: 840px;
+    margin: 7px auto 0;
+    font-size: 11.5px;
+    color: var(--text-faint);
+  }
+  .hint-ok,
+  .hint-warn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .hint-ok :global(.icon) {
+    color: var(--success);
+  }
+  .hint-warn {
+    color: var(--warn);
+  }
+  .composer-warning {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    max-width: 840px;
+    margin-inline: auto;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: var(--accent-soft);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.7;
+  }
+  .composer-warning :global(.icon) {
+    flex: none;
+    color: var(--accent);
+  }
+  .composer-warning > span {
+    flex: 1;
+    min-width: 0;
+  }
+
+  @keyframes typing-bounce {
+    0%,
+    60%,
+    100% {
+      transform: translateY(0);
+      opacity: 0.45;
+    }
+    30% {
+      transform: translateY(-4px);
+      opacity: 1;
+    }
+  }
+  @keyframes caret-blink {
+    to {
+      visibility: hidden;
+    }
+  }
+
+  @media (max-width: 1100px) {
+    .conv-panel {
+      width: 200px;
+    }
+    .chat-model {
+      display: none;
+    }
+  }
+  @media (max-width: 900px) {
+    .conv-panel {
+      width: 176px;
+    }
+    .thread {
+      padding: 16px 16px;
+    }
+    .chat-head {
+      padding: 10px 16px;
+    }
+    .composer-wrap {
+      padding: 10px 16px;
+    }
+  }
+</style>

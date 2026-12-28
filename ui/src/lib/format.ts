@@ -1,0 +1,234 @@
+// Formatting helpers for Arabic (Libyan) dates, numbers and text.
+
+export const AR_MONTHS = [
+  'يناير',
+  'فبراير',
+  'مارس',
+  'أبريل',
+  'مايو',
+  'يونيو',
+  'يوليو',
+  'أغسطس',
+  'سبتمبر',
+  'أكتوبر',
+  'نوفمبر',
+  'ديسمبر',
+];
+
+/** Indexed by `Date.getDay()`: 0 = Sunday. */
+export const AR_WEEKDAYS = [
+  'الأحد',
+  'الاثنين',
+  'الثلاثاء',
+  'الأربعاء',
+  'الخميس',
+  'الجمعة',
+  'السبت',
+];
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`;
+}
+
+export function startOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+export function today(): Date {
+  return startOfDay(new Date());
+}
+
+/** Parse an ISO date `YYYY-MM-DD` as a local date. */
+export function parseIsoDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(value.trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const d = new Date(year, month - 1, day);
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) {
+    return null;
+  }
+  return d;
+}
+
+/** Parse a portal date `dd/mm/yyyy` as a local date. */
+export function parsePortalDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(value.trim());
+  if (!m) return null;
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  const year = Number(m[3]);
+  const d = new Date(year, month - 1, day);
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) {
+    return null;
+  }
+  return d;
+}
+
+export function formatDateObj(d: Date): string {
+  return `${d.getDate()} ${AR_MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+export function weekdayAr(d: Date): string {
+  return AR_WEEKDAYS[d.getDay()];
+}
+
+/** `2026-09-01` -> `1 سبتمبر 2026` (returns the input when unparseable). */
+export function formatIsoDate(value: string | null | undefined): string {
+  const d = parseIsoDate(value);
+  return d ? formatDateObj(d) : (value ?? '');
+}
+
+/** `02/01/2027` -> `2 يناير 2027` (returns the input when unparseable). */
+export function formatPortalDate(value: string | null | undefined): string {
+  const d = parsePortalDate(value);
+  return d ? formatDateObj(d) : (value ?? '');
+}
+
+/** Whole days from `from` (default: today) until `date`. Negative if past. */
+export function daysUntilDate(date: Date, from: Date = today()): number {
+  const a = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const b = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
+  return Math.round((a - b) / 86_400_000);
+}
+
+export function daysUntilPortalDate(value: string | null | undefined): number | null {
+  const d = parsePortalDate(value);
+  return d ? daysUntilDate(d) : null;
+}
+
+/** Mirrors the backend's Arabic countdown wording. */
+export function countdownAr(days: number): string {
+  if (days === 0) return 'اليوم';
+  if (days === 1) return 'غداً';
+  if (days === 2) return 'بعد يومين';
+  if (days < 0) {
+    const n = Math.abs(days);
+    return `مضى ${n} ${n <= 10 ? 'أيام' : 'يوماً'}`;
+  }
+  return days <= 10 ? `بعد ${days} أيام` : `بعد ${days} يوماً`;
+}
+
+export function formatClock(ts: number): string {
+  const d = new Date(ts * 1000);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/** `28 ديسمبر 2026، 14:32` */
+export function formatDateTime(ts: number | null | undefined): string {
+  if (!ts) return '—';
+  const d = new Date(ts * 1000);
+  return `${formatDateObj(d)}، ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/** Compact timestamp for lists: اليوم / أمس / 28 ديسمبر / 28/12/2026 */
+export function formatRelativeShort(ts: number): string {
+  const d = new Date(ts * 1000);
+  const now = new Date();
+  const diff = daysUntilDate(startOfDay(d), startOfDay(now));
+  if (diff === 0) return 'اليوم';
+  if (diff === -1) return 'أمس';
+  if (d.getFullYear() === now.getFullYear()) {
+    return `${d.getDate()} ${AR_MONTHS[d.getMonth()]}`;
+  }
+  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
+/** Format a number without noisy floating point tails. */
+export function fmtNum(value: number | null | undefined, maxDigits = 2): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—';
+  if (Number.isInteger(value)) return String(value);
+  const rounded = Number(value.toFixed(maxDigits));
+  return String(rounded);
+}
+
+export function fmtText(value: string | null | undefined, fallback = '—'): string {
+  const v = (value ?? '').trim();
+  return v.length > 0 ? v : fallback;
+}
+
+export function clampPercent(value: number | null | undefined): number {
+  if (value === null || value === undefined || Number.isNaN(value)) return 0;
+  return Math.max(0, Math.min(100, value));
+}
+
+/** Split a slot like `08:30 - 09:30` into its two parts. */
+export function splitSlot(slot: string): [string, string] {
+  const parts = slot.split(/\s*[-–—]\s*/);
+  if (parts.length >= 2) return [parts[0], parts[1]];
+  return [slot, ''];
+}
+
+export function splitLines(text: string | null | undefined): string[] {
+  return (text ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+/** Arabic-tolerant normalisation (mirrors `normalize_ar` in cit-ai). */
+export function normalizeAr(input: string): string {
+  return input
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/[ىئ]/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ة/g, 'ه')
+    .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '؟';
+  if (parts.length === 1) return parts[0].slice(0, 2);
+  return `${parts[0][0]}${parts[1][0]}`;
+}
+
+/** Short label for a section key. */
+export const SECTION_LABELS: Record<string, string> = {
+  dashboard: 'الرئيسية',
+  timetable: 'جدول المحاضرات',
+  exams: 'الامتحانات',
+  courses: 'المقررات',
+  transcript: 'كشف الدرجات',
+  plan: 'الخطة الدراسية',
+  contact: 'التواصل',
+  result: 'النتيجة',
+};
+
+export const STATUS_LABELS: Record<string, string> = {
+  fresh: 'محدّث',
+  blocked: 'محجوب',
+  unavailable: 'غير متاح',
+  failed: 'فشل',
+  running: 'قيد التحديث',
+  pending: 'بانتظار',
+};
+
+export const ATTENDANCE_LABELS: Record<string, string> = {
+  present: 'حاضر',
+  absent: 'غائب',
+  other: 'غير محدد',
+};
+
+export const TOOL_LABELS: Record<string, string> = {
+  get_overview: 'نظرة عامة',
+  get_timetable: 'جدول المحاضرات',
+  get_exams: 'جدول الامتحانات',
+  list_courses: 'قائمة المقررات',
+  get_attendance: 'الحضور والغياب',
+  get_lectures: 'المحاضرات',
+  get_coursework: 'أعمال الفصل',
+  get_transcript: 'كشف الدرجات',
+  get_plan: 'الخطة الدراسية',
+  get_contact_messages: 'رسائل التواصل',
+  sync_now: 'تحديث البيانات من المنظومة',
+  navigate: 'فتح شاشة',
+};

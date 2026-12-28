@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 
 use cit_core::models::*;
 use cit_core::service::CachedData;
+use cit_core::sync::{SectionOutcome, SyncReport};
 
 // ------------------------------------------------------------------ backend
 
@@ -26,6 +27,48 @@ pub struct SyncToolOutcome {
     pub failed_sections: Vec<String>,
     pub blocked_sections: Vec<String>,
     pub error: Option<String>,
+}
+
+impl SyncToolOutcome {
+    /// Summarise a portal sync report for the `sync_now` tool and tool cards.
+    pub fn from_report(report: &SyncReport) -> Self {
+        let mut fresh = Vec::new();
+        let mut failed = Vec::new();
+        let mut blocked = Vec::new();
+        for r in &report.results {
+            match &r.outcome {
+                SectionOutcome::Fresh { .. } => fresh.push(r.section.clone()),
+                SectionOutcome::Failed { .. } => failed.push(r.section.clone()),
+                SectionOutcome::Blocked { .. } | SectionOutcome::Unavailable { .. } => {
+                    blocked.push(r.section.clone())
+                }
+            }
+        }
+        let ok = report.error.is_none() && failed.is_empty();
+        let message = match (&report.error, failed.is_empty()) {
+            (Some(err), _) => format!("تعذر تحديث البيانات: {}", err.message),
+            (None, false) => format!("تم التحديث جزئياً: فشل {} قسم.", failed.len()),
+            (None, true) => format!("تم تحديث البيانات ({} قسم).", fresh.len()),
+        };
+        SyncToolOutcome {
+            ok,
+            message,
+            fresh_sections: fresh,
+            failed_sections: failed,
+            blocked_sections: blocked,
+            error: report.error.as_ref().map(|e| e.code.clone()),
+        }
+    }
+
+    /// Failure that happened before any sync could run (no account, storage error).
+    pub fn failure(message: impl Into<String>, code: impl Into<String>) -> Self {
+        SyncToolOutcome {
+            ok: false,
+            message: message.into(),
+            error: Some(code.into()),
+            ..Default::default()
+        }
+    }
 }
 
 /// Bridge between the AI layer and the app (portal cache, sync, navigation).

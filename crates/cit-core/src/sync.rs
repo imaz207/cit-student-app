@@ -36,7 +36,11 @@ impl Default for SyncOptions {
 
 /// Outcome of a single section.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind"
+)]
 pub enum SectionOutcome {
     /// Data fetched and cached. `changed` is false when the payload hash is
     /// identical to the previous snapshot.
@@ -111,7 +115,11 @@ impl SyncReport {
 
 /// Progress events emitted while syncing (for the UI and the CLI).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", tag = "type")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "type"
+)]
 pub enum SyncEvent {
     SectionStarted {
         section: String,

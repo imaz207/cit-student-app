@@ -214,35 +214,6 @@ struct CliBackend {
     service: Arc<CitService>,
 }
 
-fn report_to_outcome(report: &SyncReport) -> SyncToolOutcome {
-    let mut fresh = Vec::new();
-    let mut failed = Vec::new();
-    let mut blocked = Vec::new();
-    for r in &report.results {
-        match &r.outcome {
-            SectionOutcome::Fresh { .. } => fresh.push(r.section.clone()),
-            SectionOutcome::Failed { .. } => failed.push(r.section.clone()),
-            SectionOutcome::Blocked { .. } | SectionOutcome::Unavailable { .. } => {
-                blocked.push(r.section.clone())
-            }
-        }
-    }
-    let ok = report.error.is_none() && failed.is_empty();
-    let message = match (&report.error, failed.is_empty()) {
-        (Some(err), _) => format!("تعذر تحديث البيانات: {}", err.message),
-        (None, false) => format!("تم التحديث جزئياً: فشل {} قسم.", failed.len()),
-        (None, true) => format!("تم تحديث البيانات ({} قسم).", fresh.len()),
-    };
-    SyncToolOutcome {
-        ok,
-        message,
-        fresh_sections: fresh,
-        failed_sections: failed,
-        blocked_sections: blocked,
-        error: report.error.as_ref().map(|e| e.code.clone()),
-    }
-}
-
 #[async_trait]
 impl ToolBackend for CliBackend {
     async fn cached_data(&self) -> Result<CachedData, String> {
@@ -260,19 +231,11 @@ impl ToolBackend for CliBackend {
 
     async fn sync_now(&self) -> SyncToolOutcome {
         match self.service.sync_last(None).await {
-            Ok(Some(report)) => report_to_outcome(&report),
-            Ok(None) => SyncToolOutcome {
-                ok: false,
-                message: "لا يوجد حساب محفوظ.".into(),
-                error: Some("no_account".into()),
-                ..Default::default()
-            },
-            Err(e) => SyncToolOutcome {
-                ok: false,
-                message: format!("تعذر تحديث البيانات: {e}"),
-                error: Some(e.code().to_string()),
-                ..Default::default()
-            },
+            Ok(Some(report)) => SyncToolOutcome::from_report(&report),
+            Ok(None) => SyncToolOutcome::failure("لا يوجد حساب محفوظ.", "no_account"),
+            Err(e) => {
+                SyncToolOutcome::failure(format!("تعذر تحديث البيانات: {e}"), e.code().to_string())
+            }
         }
     }
 

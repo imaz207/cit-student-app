@@ -10,6 +10,9 @@ dist/
 # Tauri generated
 src-tauri/gen/
 
+# Local preview screenshots (may contain personal data)
+/screenshots/
+
 # Local data / secrets
 *.db
 *.db-shm

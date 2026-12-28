@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/cit-core", "crates/cit-ai", "crates/cit-cli"]
+members = ["crates/cit-core", "crates/cit-ai", "crates/cit-cli", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

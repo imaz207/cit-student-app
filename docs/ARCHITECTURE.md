@@ -77,11 +77,56 @@
   - `role = tool`: نتيجة أداة (`name`, `tool_call_id`)، و`meta_json = { args, ok, summary }`.
 - عند حذف حساب تُحذف محادثاته ورسائله (`clear_account_data`).
 
-## تدفق فتح التطبيق (م3)
+## src-tauri (Tauri 2)
 
-1. قراءة `startup_state()` من SQLite (بدون شبكة) وعرض البيانات المحفوظة فوراً.
-2. في الخلفية `sync_last()` مع بث `SyncEvent` للواجهة لتحديث الأقسام شيئاً فشيئاً.
-3. عند الفشل (دون إنترنت) تبقى البيانات المعروضة مع مؤشر "آخر مزامنة" وحالة كل قسم.
+| الملف | المسؤولية |
+| --- | --- |
+| `lib.rs` | بناء التطبيق: فتح SQLite في `%LOCALAPPDATA%\cit-student-app\cit.db`، إنشاء `CitService` و`AssistantService`، وتسجيل الأوامر. |
+| `state.rs` | `AppState { cit, assistant, sync_lock, active_turn }`: قفل مزامنة واحد يمنع تداخل `login`/`sync_now` (حتى عند استدعائه من أداة المساعد)، و`ActiveTurn { id, cancel }` لدور مساعد واحد في كل مرة. |
+| `commands.rs` | أوامر IPC الرقيقة + بث الأحداث عبر `AppHandle::emit`. |
+| `backend.rs` | `TauriBackend` ينفّذ `ToolBackend`: `cached_data` من الذاكرة، `sync_now` يبث `sync-event`، و`navigate` يبث حدث `navigate`. |
+| `error.rs` | `AppError { code, message }` موحّد للواجهة (من `CoreError`/`AiError`). |
+| `tauri.conf.json` | النافذة (1280×830، أدنى 960×640)، CSP صارم، أوامر البناء، الأيقونات، وحزمة NSIS. |
+| `capabilities/default.json` | صلاحية النافذة الرئيسية (`core:default` فقط). |
+
+### الأوامر
+
+- **الحساب**: `bootstrap` (يعيد `accountId` + `cached` دون شبكة)، `get_cached`، `login(studentId, password)` (يستخدم قفل المزامنة ويبث `sync-event`)، `sync_now`، `logout`، `list_accounts`، `forget_account(accountId)`.
+- **المساعد**: `assistant_state` → `{ settings, hasApiKey, presets }`، `assistant_save_settings`، `assistant_save_api_key` / `assistant_delete_api_key` / `assistant_has_api_key` (تعيد `bool` فقط)، `assistant_test_connection`، `assistant_list_models`، `assistant_list_conversations`، `assistant_conversation_messages` (مع فحص ملكية الحساب)، `assistant_rename_conversation`، `assistant_delete_conversation`، `assistant_active_turn`، `assistant_send`، `assistant_cancel`.
+- `assistant_send`: يتحقق من عدم وجود دور نشط، ينشئ `turnId` و`CancellationToken`، يشغّل `run_turn` في مهمة خلفية تحوّل أحداث `mpsc` إلى `assistant-event` بصيغة `{ turnId, event }`، ثم يحرّر الدور النشط.
+
+### الأحداث (Rust ← الواجهة)
+
+| الحدث | الحمولة |
+| --- | --- |
+| `sync-event` | `SyncEvent` (بدء/انتهاء قسم، إعادة تسجيل دخول، `finished` مع `SyncReport`). |
+| `assistant-event` | `{ turnId, event: AiEvent }`. |
+| `navigate` | `{ screen, params }` من أداة `navigate`. |
+
+### الأمان في الغلاف
+
+- كلمة المرور ومفتاح API **لا يعودان للواجهة أبداً**؛ الواجهة ترى `hasApiKey: bool` فقط.
+- CSP: `default-src 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost` — لا سكربتات أو أنماط خارجية، ولا اتصال شبكة من الواجهة (كل الشبكة في Rust).
+- صلاحية واحدة (`core:default`)؛ لا وصول لنظام الملفات أو الصدفة من الواجهة.
+- صورة الطالب تُعرض كـ `data:` URL من الذاكرة المحلية فقط.
+
+## الواجهة (`ui/` — Svelte 5 + TypeScript)
+
+- `src/lib/api.ts`: أغلفة `invoke`/`listen` مطبوعة الأنواع + `ApiError`.
+- `src/lib/types.ts`: مرايا TypeScript لكل عقود JSON (camelCase).
+- `src/lib/stores/app.svelte.ts`: الحساب، `CachedData`، المزامنة الحية (`live`, `syncRunning`, `syncError`)، التنقّل، المظهر (`localStorage['cit.theme']`، افتراضياً حسب النظام)، التنبيهات، و`courseFocus`/`timetableFocus` لطلبات أداة `navigate`.
+- `src/lib/stores/assistant.svelte.ts`: الإعدادات والمحادثات والخط الزمني (`user | assistant | tool | error`)، وتحويل صفوف التخزين إلى خط زمني (`messagesToTimeline`)، ومخفّض أحداث البث (`handleEvent`).
+- `src/App.svelte`: الهيكل (شريط جانبي RTL + شريط علوي + محتوى)؛ عند الإقلاع `bootstrap` ثم مزامنة خلفية إن وُجد حساب.
+- الشاشات: `Login`, `Dashboard`, `Timetable`, `Exams`, `Courses` (قائمة/تفاصيل + تبويبات محاضرات/حضور/أعمال الفصل + تركيز المقرر من المساعد)، `Transcript`, `Plan`, `Contact`, `Result`, `Assistant` (لوحة محادثات + خيط رسائل + بطاقات أدوات + بث + إيقاف)، `Settings` (الحساب، المظهر، المساعد، الخصوصية).
+- الأمان في العرض: `renderMarkdown` يهرّب HTML أولاً ثم يبني Markdown محدوداً (لا روابط قابلة للنقر)، ولا تُستخدم أي موارد خارجية؛ خط Tajawal والأيقونات محلية.
+- كل الشاشات تعمل بوضعين فاتح/داكن (متغيّرات CSS في `app.css`) مع شريط جانبي رمادي داكن وهوية برتقالية.
+
+## تدفق فتح التطبيق
+
+1. `app.init()`: يستمع لأحداث `sync-event`/`assistant-event`/`navigate` ثم ينادي `bootstrap()` (قراءة `startup_state()` من SQLite دون شبكة) ويعرض البيانات المحفوظة فوراً.
+2. إن وُجد حساب محفوظ: `assistant.init()` (إعدادات المساعد + المحادثات) ثم `syncNow()` في الخلفية مع بث `SyncEvent` لتحديث الأقسام شيئاً فشيئاً.
+3. عند `finished`: تُحدَّث `CachedData` من قاعدة البيانات؛ وعند الفشل (دون إنترنت) تبقى البيانات المعروضة مع مؤشر "آخر تحديث" وحالة كل قسم في الشريط الجانبي/الإعدادات.
+4. إن لم يوجد حساب محفوظ: شاشة الدخول + قائمة الحسابات المحفوظة على الجهاز.
 
 ## قرارات تصميمية
 
