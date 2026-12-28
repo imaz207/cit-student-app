@@ -1,25 +1,35 @@
-//! Developer CLI to smoke-test `cit-core` (and later `cit-ai`) without the GUI.
+//! Developer CLI to smoke-test `cit-core` and `cit-ai` without the GUI.
 //!
 //! Examples:
 //!   cit-cli login --student-id 999999999 --password ****
 //!   cit-cli sync
 //!   cit-cli status
 //!   cit-cli dump --section timetable
+//!   cit-cli ask "متى أقرب امتحان؟" --ai-base-url https://.../v1 --ai-model ... --ai-api-key ...
 //!   cit-cli logout
 //!   cit-cli forget
 
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
+use async_trait::async_trait;
+use cit_ai::events::AiEvent;
+use cit_ai::settings::ToolMode;
+use cit_ai::tools::{SyncToolOutcome, ToolBackend};
+use cit_ai::{AssistantService, RunRequest};
 use cit_core::client::DEFAULT_BASE_URL;
 use cit_core::models::Section;
 use cit_core::secrets::{MemorySecretStore, SecretStore, WindowsSecretStore};
+use cit_core::service::CachedData;
 use cit_core::store::Store;
 use cit_core::sync::{SectionOutcome, SyncEvent, SyncReport};
 use cit_core::{service, CitService};
 use clap::{Parser, Subcommand};
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Parser, Debug)]
 #[command(name = "cit-cli", version, about = "CIT Student App developer CLI")]
@@ -62,6 +72,43 @@ enum Command {
         #[arg(long)]
         pretty: bool,
     },
+    /// Ask the AI assistant a question (streams the answer to stdout)
+    Ask {
+        /// The question / prompt
+        prompt: String,
+        /// Continue an existing conversation id
+        #[arg(long)]
+        conversation: Option<String>,
+        /// Provider base URL (saved to settings)
+        #[arg(long)]
+        ai_base_url: Option<String>,
+        /// Model name (saved to settings)
+        #[arg(long)]
+        ai_model: Option<String>,
+        /// Provider API key (or set CIT_AI_API_KEY env var); saved to the secret store
+        #[arg(long, env = "CIT_AI_API_KEY", hide_env_values = true)]
+        ai_api_key: Option<String>,
+        /// Tool mode: auto | on | off
+        #[arg(long)]
+        tools: Option<String>,
+        /// Disable personal-data redaction (saved to settings)
+        #[arg(long)]
+        no_redact: bool,
+        /// Let the assistant read contact messages (saved to settings)
+        #[arg(long)]
+        include_contact: bool,
+    },
+    /// Show or change saved assistant settings
+    AiConfig {
+        #[arg(long)]
+        ai_base_url: Option<String>,
+        #[arg(long)]
+        ai_model: Option<String>,
+        #[arg(long, env = "CIT_AI_API_KEY", hide_env_values = true)]
+        ai_api_key: Option<String>,
+        #[arg(long)]
+        tools: Option<String>,
+    },
     /// Sign out on the portal and drop the local session
     Logout,
     /// Delete an account and all its cached data + secrets
@@ -71,6 +118,12 @@ enum Command {
     },
     /// List remembered accounts
     Accounts,
+}
+
+struct App {
+    service: Arc<CitService>,
+    store: Arc<Store>,
+    secrets: Arc<dyn SecretStore>,
 }
 
 fn data_dir(explicit: Option<PathBuf>) -> PathBuf {
@@ -83,7 +136,7 @@ fn data_dir(explicit: Option<PathBuf>) -> PathBuf {
     PathBuf::from(".cit-data")
 }
 
-fn build_service(cli: &Cli) -> Result<CitService> {
+fn build_app(cli: &Cli) -> Result<App> {
     let dir = data_dir(cli.data_dir.clone());
     let db_path = dir.join("cit.db");
     let store =
@@ -97,12 +150,17 @@ fn build_service(cli: &Cli) -> Result<CitService> {
         .base_url
         .clone()
         .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
-    Ok(CitService::with_options(
-        store,
-        secrets,
+    let service = Arc::new(CitService::with_options(
+        store.clone(),
+        secrets.clone(),
         base_url,
         Duration::from_millis(300),
-    ))
+    ));
+    Ok(App {
+        service,
+        store,
+        secrets,
+    })
 }
 
 fn print_progress(event: SyncEvent) {
@@ -151,6 +209,311 @@ fn print_report(report: &SyncReport) {
     }
 }
 
+/// CLI adapter between the AI tool engine and the portal cache.
+struct CliBackend {
+    service: Arc<CitService>,
+}
+
+fn report_to_outcome(report: &SyncReport) -> SyncToolOutcome {
+    let mut fresh = Vec::new();
+    let mut failed = Vec::new();
+    let mut blocked = Vec::new();
+    for r in &report.results {
+        match &r.outcome {
+            SectionOutcome::Fresh { .. } => fresh.push(r.section.clone()),
+            SectionOutcome::Failed { .. } => failed.push(r.section.clone()),
+            SectionOutcome::Blocked { .. } | SectionOutcome::Unavailable { .. } => {
+                blocked.push(r.section.clone())
+            }
+        }
+    }
+    let ok = report.error.is_none() && failed.is_empty();
+    let message = match (&report.error, failed.is_empty()) {
+        (Some(err), _) => format!("تعذر تحديث البيانات: {}", err.message),
+        (None, false) => format!("تم التحديث جزئياً: فشل {} قسم.", failed.len()),
+        (None, true) => format!("تم تحديث البيانات ({} قسم).", fresh.len()),
+    };
+    SyncToolOutcome {
+        ok,
+        message,
+        fresh_sections: fresh,
+        failed_sections: failed,
+        blocked_sections: blocked,
+        error: report.error.as_ref().map(|e| e.code.clone()),
+    }
+}
+
+#[async_trait]
+impl ToolBackend for CliBackend {
+    async fn cached_data(&self) -> Result<CachedData, String> {
+        let state = self
+            .service
+            .startup_state()
+            .map_err(|e| format!("تعذر قراءة البيانات المحفوظة: {e}"))?;
+        let Some(account_id) = state.account_id else {
+            return Err("لا يوجد حساب محفوظ. سجّل الدخول أولاً.".into());
+        };
+        self.service
+            .cached_data(&account_id)
+            .map_err(|e| format!("تعذر قراءة البيانات المحفوظة: {e}"))
+    }
+
+    async fn sync_now(&self) -> SyncToolOutcome {
+        match self.service.sync_last(None).await {
+            Ok(Some(report)) => report_to_outcome(&report),
+            Ok(None) => SyncToolOutcome {
+                ok: false,
+                message: "لا يوجد حساب محفوظ.".into(),
+                error: Some("no_account".into()),
+                ..Default::default()
+            },
+            Err(e) => SyncToolOutcome {
+                ok: false,
+                message: format!("تعذر تحديث البيانات: {e}"),
+                error: Some(e.code().to_string()),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn navigate(&self, screen: &str, params: Value) -> Result<(), String> {
+        eprintln!("\n[تنقل] الشاشة: {screen} | المعاملات: {params}");
+        Ok(())
+    }
+}
+
+fn parse_tool_mode(raw: &str) -> Result<ToolMode> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "auto" => Ok(ToolMode::Auto),
+        "on" => Ok(ToolMode::On),
+        "off" => Ok(ToolMode::Off),
+        other => bail!("قيمة --tools غير صالحة: {other} (المسموح: auto | on | off)"),
+    }
+}
+
+fn apply_ai_flags(
+    assistant: &AssistantService,
+    ai_base_url: &Option<String>,
+    ai_model: &Option<String>,
+    ai_api_key: &Option<String>,
+    tools: &Option<String>,
+    no_redact: bool,
+    include_contact: bool,
+) -> Result<()> {
+    let mut settings = assistant.settings();
+    let mut changed = false;
+    if let Some(url) = ai_base_url {
+        settings.base_url = url.clone();
+        changed = true;
+    }
+    if let Some(model) = ai_model {
+        settings.model = model.clone();
+        changed = true;
+    }
+    if let Some(tools) = tools {
+        settings.tool_mode = parse_tool_mode(tools)?;
+        changed = true;
+    }
+    if no_redact {
+        settings.redact_personal = false;
+        changed = true;
+    }
+    if include_contact {
+        settings.include_contact = true;
+        changed = true;
+    }
+    if changed {
+        assistant.save_settings(&settings)?;
+    }
+    if let Some(key) = ai_api_key {
+        assistant.save_api_key(&settings.provider_id, key)?;
+    }
+    Ok(())
+}
+
+fn print_ai_config(assistant: &AssistantService) -> Result<()> {
+    let s = assistant.settings();
+    let has_key = assistant.has_api_key(&s.provider_id)?;
+    println!(
+        "المزوّد: {} ({})",
+        s.provider_id,
+        if has_key {
+            "المفتاح محفوظ"
+        } else {
+            "لا يوجد مفتاح"
+        }
+    );
+    println!(
+        "Base URL: {}",
+        if s.base_url.is_empty() {
+            "—"
+        } else {
+            &s.base_url
+        }
+    );
+    println!(
+        "الموديل: {}",
+        if s.model.is_empty() { "—" } else { &s.model }
+    );
+    println!(
+        "وضع الأدوات: {:?} | دعم الأدوات: {:?}",
+        s.tool_mode, s.supports_tools
+    );
+    println!(
+        "إخفاء البيانات الشخصية: {} | رسائل التواصل: {}",
+        if s.redact_personal {
+            "مفعّل"
+        } else {
+            "معطّل"
+        },
+        if s.include_contact {
+            "مفعّلة"
+        } else {
+            "معطّلة"
+        }
+    );
+    if !s.models.is_empty() {
+        println!("موديلات محفوظة: {}", s.models.len());
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn cmd_ask(
+    app: &App,
+    prompt: &str,
+    conversation: Option<String>,
+    ai_base_url: &Option<String>,
+    ai_model: &Option<String>,
+    ai_api_key: &Option<String>,
+    tools: &Option<String>,
+    no_redact: bool,
+    include_contact: bool,
+) -> Result<()> {
+    let assistant = AssistantService::new(app.store.clone(), app.secrets.clone());
+    apply_ai_flags(
+        &assistant,
+        ai_base_url,
+        ai_model,
+        ai_api_key,
+        tools,
+        no_redact,
+        include_contact,
+    )?;
+    let settings = assistant.settings();
+    let mut missing = Vec::new();
+    if settings.base_url.trim().is_empty() {
+        missing.push("--ai-base-url");
+    }
+    if settings.model.trim().is_empty() {
+        missing.push("--ai-model");
+    }
+    if !assistant.has_api_key(&settings.provider_id)? {
+        missing.push("--ai-api-key (أو CIT_AI_API_KEY)");
+    }
+    if !missing.is_empty() {
+        bail!(
+            "إعدادات المساعد غير مكتملة، ينقص: {}. مرّرها مرة واحدة لحفظها.",
+            missing.join("، ")
+        );
+    }
+
+    let account_id = app
+        .service
+        .startup_state()?
+        .account_id
+        .context("لا يوجد حساب محفوظ. استخدم: cit-cli login")?;
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let cancel = CancellationToken::new();
+    let cancel_ctrlc = cancel.clone();
+    let ctrlc_task = tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            cancel_ctrlc.cancel();
+        }
+    });
+
+    let backend: Arc<dyn ToolBackend> = Arc::new(CliBackend {
+        service: app.service.clone(),
+    });
+    let assistant = Arc::new(assistant);
+    let text = prompt.to_string();
+    let runner = {
+        let assistant = assistant.clone();
+        let backend = backend.clone();
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            assistant
+                .run_turn(RunRequest {
+                    account_id,
+                    conversation_id: conversation,
+                    text,
+                    backend,
+                    tx,
+                    cancel,
+                })
+                .await;
+        })
+    };
+
+    let mut stdout = std::io::stdout();
+    let mut printed_any = false;
+    while let Some(ev) = rx.recv().await {
+        match ev {
+            AiEvent::ConversationCreated {
+                conversation_id,
+                title,
+            } => {
+                eprintln!("[محادثة جديدة: {title} | {conversation_id}]");
+            }
+            AiEvent::TextDelta { delta } => {
+                print!("{delta}");
+                let _ = stdout.flush();
+                printed_any = true;
+            }
+            AiEvent::ToolCallStarted { label, .. } => {
+                eprintln!("\n  ⚙ {label}…");
+            }
+            AiEvent::ToolCallFinished { ok, summary, .. } => {
+                eprintln!("  {} {summary}", if ok { "✓" } else { "✗" });
+            }
+            AiEvent::Done {
+                conversation_id,
+                tool_rounds,
+                fallback,
+                ..
+            } => {
+                if printed_any {
+                    println!();
+                }
+                eprintln!(
+                    "[اكتمل | المحادثة: {conversation_id} | جولات الأدوات: {tool_rounds}{}]",
+                    if fallback {
+                        " | وضع البيانات المختصرة"
+                    } else {
+                        ""
+                    }
+                );
+                break;
+            }
+            AiEvent::Cancelled { partial, .. } => {
+                if !partial.is_empty() && !printed_any {
+                    print!("{partial}");
+                }
+                eprintln!("\n[تم إلغاء التوليد]");
+                break;
+            }
+            AiEvent::Error { code, message } => {
+                eprintln!("\nخطأ [{code}]: {message}");
+                break;
+            }
+        }
+    }
+    let _ = runner.await;
+    ctrlc_task.abort();
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -161,7 +524,8 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let service = build_service(&cli)?;
+    let app = build_app(&cli)?;
+    let service = &app.service;
 
     match &cli.command {
         Command::Login {
@@ -172,7 +536,7 @@ async fn main() -> Result<()> {
             let report = service
                 .sign_in(student_id, password, Some(&progress))
                 .await
-                .map_err(|e| anyhow::anyhow!("{}", e))?;
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
             print_report(&report);
         }
         Command::Sync => {
@@ -227,28 +591,12 @@ async fn main() -> Result<()> {
                     .fetched_at(section)
                     .map(|t| t.to_string())
                     .unwrap_or_else(|| "—".into());
-                let size = if section == Section::Dashboard {
-                    cached.dashboard.is_some()
-                } else if section == Section::Timetable {
-                    cached.timetable.is_some()
-                } else if section == Section::Exams {
-                    cached.exams.is_some()
-                } else if section == Section::Courses {
-                    cached.courses.is_some()
-                } else if section == Section::Transcript {
-                    cached.transcript.is_some()
-                } else if section == Section::Plan {
-                    cached.plan.is_some()
-                } else if section == Section::Contact {
-                    cached.contact.is_some()
-                } else {
-                    cached.result.is_some()
-                };
+                let has = cached.fetched_at(section).is_some();
                 println!(
                     "  {:<10} الحالة: {:<11} متوفر: {:<5} آخر جلب: {}",
                     section.key(),
                     status,
-                    if size { "نعم" } else { "لا" },
+                    if has { "نعم" } else { "لا" },
                     fetched
                 );
             }
@@ -295,6 +643,47 @@ async fn main() -> Result<()> {
             } else {
                 println!("{}", serde_json::to_string(&value)?);
             }
+        }
+        Command::Ask {
+            prompt,
+            conversation,
+            ai_base_url,
+            ai_model,
+            ai_api_key,
+            tools,
+            no_redact,
+            include_contact,
+        } => {
+            cmd_ask(
+                &app,
+                prompt,
+                conversation.clone(),
+                ai_base_url,
+                ai_model,
+                ai_api_key,
+                tools,
+                *no_redact,
+                *include_contact,
+            )
+            .await?;
+        }
+        Command::AiConfig {
+            ai_base_url,
+            ai_model,
+            ai_api_key,
+            tools,
+        } => {
+            let assistant = AssistantService::new(app.store.clone(), app.secrets.clone());
+            apply_ai_flags(
+                &assistant,
+                ai_base_url,
+                ai_model,
+                ai_api_key,
+                tools,
+                false,
+                false,
+            )?;
+            print_ai_config(&assistant)?;
         }
         Command::Logout => {
             service.sign_out().await?;

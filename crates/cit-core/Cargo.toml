@@ -22,6 +22,7 @@ async-trait = "0.1"
 keyring = { version = "3", features = ["windows-native"] }
 zeroize = { version = "1", features = ["derive"] }
 base64 = "0.22"
+uuid.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }

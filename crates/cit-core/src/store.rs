@@ -62,6 +62,31 @@ CREATE TABLE IF NOT EXISTS settings (
     key        TEXT PRIMARY KEY,
     value_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS chat_conversations (
+    id         TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_conversations_account
+    ON chat_conversations(account_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+    role            TEXT NOT NULL,
+    content         TEXT NOT NULL,
+    name            TEXT,
+    tool_call_id    TEXT,
+    meta_json       TEXT,
+    created_at      INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation
+    ON chat_messages(conversation_id, created_at);
 "#;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -100,6 +125,36 @@ pub struct PhotoRecord {
     pub bytes: Vec<u8>,
     pub content_type: String,
     pub fetched_at: i64,
+}
+
+/// One AI chat conversation, owned by an account.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Conversation {
+    pub id: String,
+    pub account_id: String,
+    pub title: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// One row of a conversation.
+///
+/// `role` is one of `"user"`, `"assistant"`, `"tool"`.
+/// For `"tool"` rows `name` is the tool name and `meta_json` carries UI data
+/// (`{ "args": ..., "ok": bool, "summary": "..." }`). For `"assistant"` rows
+/// `meta_json` may carry `{ "model": "...", "fallback": bool }`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub id: String,
+    pub conversation_id: String,
+    pub role: String,
+    pub content: String,
+    pub name: Option<String>,
+    pub tool_call_id: Option<String>,
+    pub meta_json: Option<String>,
+    pub created_at: i64,
 }
 
 pub struct Store {
@@ -481,10 +536,159 @@ impl Store {
         self.set_setting(key, &json)
     }
 
+    // ------------------------------------------------------- chat storage
+
+    /// Create a new conversation and return it.
+    pub fn create_conversation(
+        &self,
+        account_id: &str,
+        title: &str,
+    ) -> Result<Conversation, CoreError> {
+        let now = crate::now_unix();
+        let id = uuid::Uuid::new_v4().to_string();
+        let title = title.trim();
+        let title = if title.is_empty() {
+            "محادثة جديدة"
+        } else {
+            title
+        };
+        self.db().execute(
+            "INSERT INTO chat_conversations(id, account_id, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![id, account_id, title, now],
+        )?;
+        Ok(Conversation {
+            id,
+            account_id: account_id.to_string(),
+            title: title.to_string(),
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    pub fn list_conversations(&self, account_id: &str) -> Result<Vec<Conversation>, CoreError> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT id, account_id, title, created_at, updated_at FROM chat_conversations WHERE account_id = ?1 ORDER BY updated_at DESC, created_at DESC, rowid DESC",
+        )?;
+        let rows = stmt.query_map(params![account_id], map_conversation)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<Conversation>, CoreError> {
+        let db = self.db();
+        let conv = db
+            .query_row(
+                "SELECT id, account_id, title, created_at, updated_at FROM chat_conversations WHERE id = ?1",
+                params![conversation_id],
+                map_conversation,
+            )
+            .optional()?;
+        Ok(conv)
+    }
+
+    pub fn rename_conversation(&self, conversation_id: &str, title: &str) -> Result<(), CoreError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(());
+        }
+        self.db().execute(
+            "UPDATE chat_conversations SET title = ?2, updated_at = ?3 WHERE id = ?1",
+            params![conversation_id, title, crate::now_unix()],
+        )?;
+        Ok(())
+    }
+
+    pub fn touch_conversation(&self, conversation_id: &str) -> Result<(), CoreError> {
+        self.db().execute(
+            "UPDATE chat_conversations SET updated_at = ?2 WHERE id = ?1",
+            params![conversation_id, crate::now_unix()],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_conversation(&self, conversation_id: &str) -> Result<(), CoreError> {
+        let db = self.db();
+        db.execute(
+            "DELETE FROM chat_messages WHERE conversation_id = ?1",
+            params![conversation_id],
+        )?;
+        db.execute(
+            "DELETE FROM chat_conversations WHERE id = ?1",
+            params![conversation_id],
+        )?;
+        Ok(())
+    }
+
+    /// Append a message to a conversation and bump its `updated_at`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_chat_message(
+        &self,
+        conversation_id: &str,
+        role: &str,
+        content: &str,
+        name: Option<&str>,
+        tool_call_id: Option<&str>,
+        meta_json: Option<&str>,
+    ) -> Result<ChatMessage, CoreError> {
+        let now = crate::now_unix();
+        let id = uuid::Uuid::new_v4().to_string();
+        let db = self.db();
+        db.execute(
+            r#"INSERT INTO chat_messages(id, conversation_id, role, content, name, tool_call_id, meta_json, created_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+            params![id, conversation_id, role, content, name, tool_call_id, meta_json, now],
+        )?;
+        db.execute(
+            "UPDATE chat_conversations SET updated_at = ?2 WHERE id = ?1",
+            params![conversation_id, now],
+        )?;
+        Ok(ChatMessage {
+            id,
+            conversation_id: conversation_id.to_string(),
+            role: role.to_string(),
+            content: content.to_string(),
+            name: name.map(str::to_string),
+            tool_call_id: tool_call_id.map(str::to_string),
+            meta_json: meta_json.map(str::to_string),
+            created_at: now,
+        })
+    }
+
+    pub fn list_chat_messages(&self, conversation_id: &str) -> Result<Vec<ChatMessage>, CoreError> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT id, conversation_id, role, content, name, tool_call_id, meta_json, created_at FROM chat_messages WHERE conversation_id = ?1 ORDER BY created_at ASC, rowid ASC",
+        )?;
+        let rows = stmt.query_map(params![conversation_id], |row| {
+            Ok(ChatMessage {
+                id: row.get(0)?,
+                conversation_id: row.get(1)?,
+                role: row.get(2)?,
+                content: row.get(3)?,
+                name: row.get(4)?,
+                tool_call_id: row.get(5)?,
+                meta_json: row.get(6)?,
+                created_at: row.get(7)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
     // --------------------------------------------------------------- wipe
 
-    /// Delete cached portal data for an account but keep the account row and
-    /// settings.
+    /// Delete cached portal data and chat history for an account but keep the
+    /// account row and global settings.
     pub fn clear_account_data(&self, account_id: &str) -> Result<(), CoreError> {
         let db = self.db();
         db.execute(
@@ -500,15 +704,26 @@ impl Store {
             params![account_id],
         )?;
         db.execute(
+            "DELETE FROM chat_messages WHERE conversation_id IN (SELECT id FROM chat_conversations WHERE account_id = ?1)",
+            params![account_id],
+        )?;
+        db.execute(
+            "DELETE FROM chat_conversations WHERE account_id = ?1",
+            params![account_id],
+        )?;
+        db.execute(
             "DELETE FROM meta WHERE key = ?1",
             params![format!("photo_path:{account_id}")],
         )?;
         Ok(())
     }
 
-    /// Delete every cached portal datum for all accounts (keeps settings).
+    /// Delete every cached portal datum and chat for all accounts (keeps
+    /// global settings).
     pub fn clear_all_account_data(&self) -> Result<(), CoreError> {
         let db = self.db();
+        db.execute("DELETE FROM chat_messages", [])?;
+        db.execute("DELETE FROM chat_conversations", [])?;
         db.execute("DELETE FROM snapshots", [])?;
         db.execute("DELETE FROM section_status", [])?;
         db.execute("DELETE FROM photos", [])?;
@@ -519,4 +734,14 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+fn map_conversation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
+    Ok(Conversation {
+        id: row.get(0)?,
+        account_id: row.get(1)?,
+        title: row.get(2)?,
+        created_at: row.get(3)?,
+        updated_at: row.get(4)?,
+    })
 }
