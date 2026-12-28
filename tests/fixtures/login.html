@@ -1,0 +1,182 @@
+  
+
+<!DOCTYPE html>
+
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>منظومة الجداول والنتائج وتنزيل المقررات
+</title>
+       <link rel="icon" type="image/x-icon" href="admin/resultab.png ">
+
+    <link rel="stylesheet"
+          href="../../assfolder/style.css">
+          <style>
+
+
+
+
+*{
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+	font-family: 'Tajawal', sans-serif;
+}
+body{
+    background:  rgb(230, 230, 230,0.83);;
+}
+.container{
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    border:2px solid white;
+ }
+.login-box{
+    position: relative;
+    width: 370px;
+    height: 450px;
+    background: rgb(90, 90, 90,0.83);
+    color: #fff;
+    padding: 20px 25px;
+    border-radius: 20px;
+}
+.header-img{
+     background:white;
+    padding:5px;
+    border-radius:10px;
+   align-items:center;
+
+}
+.header-img img{
+    width: 100px;
+}
+.header-text{
+    text-align: center;
+    font-size: 24px;
+    font-weight: 500;
+    margin-top: 10px;
+}
+.input-group{
+    position: relative;
+    display: flex;
+    flex-direction: column;
+}
+.input-field{
+    height: 40px;
+    background: rgb(256, 256, 256);
+    color: gray;
+    border: 0;
+    border-bottom: 1px solid #fff;
+    margin: 15px 0;
+    padding: 0 15px;
+    outline: none;
+}
+.input-field:focus,.input-field:valid{
+    border-bottom: 2px solid #d4a415;
+}
+.input-group label{
+    position: absolute;
+    top: 23px;
+    left: 3px;
+    transition: .3s;
+    color:gray;
+}
+.input-field:focus ~ label,.input-field:valid ~ label{
+    top: 60px;
+    font-size: 14px;
+    color: orange;
+}
+.forgot-pass{
+    text-align: center;
+    margin-bottom: 10px;
+}
+.forgot-pass a{
+    color: orange;
+    font-size: 14px;
+}
+.input-submit{
+    height: 40px;
+    border-radius: 30px;
+    border: none;
+    background: orange;
+    margin-top: 20px;
+    cursor: pointer;
+    transition: .4s ease-out;
+}
+.input-submit:hover{
+    box-shadow: 0 1px 10px rgb(254, 201, 26,0.5);
+}
+
+
+          </style>
+</head>
+<body>
+
+
+
+
+   <header>
+    <div class="header-left">
+      <img src="../../assfolder/logo.png" alt="شعار الكلية">
+      <strong>كلية التقنية الصناعية- مصراتة </strong>
+    </div>
+
+
+   </header>
+
+
+     <main>
+        <center>
+            <h4> منظومة الجداول والنتائج وتنزيل المقررات
+</h4>
+       <img style="width:50px" src="admin/resultab.png " alt="شعار النظام">
+
+  <form   method="post" action="">
+   <div style=" width:300px; padding:10px; background-color:#999; border-radius:10%">
+
+            <div class="">
+
+
+
+                <h4>دخول طالب </h4>
+
+            <div class="input-group">
+                <input name="username" type="text" class="input-field" id="username" required>
+                <label for="username">رقم القيد  </label>
+            </div>
+            <div class="input-group">
+                <input name="Password" type="password" class="input-field" id="password" required>
+                <label for="password">كلمة المرور</label>
+            </div>
+            <div class="forgot-pass">
+                <center>
+   </center>
+      </div>
+            <div class="input-group">
+                <button  name="login" class="input-submit">تسجيل الدخول <i class="bx bx-log-in"></i></button>
+            </div>
+
+
+     </div>
+
+   </div>
+     </form>
+
+
+ </center>
+
+
+     </main>
+
+  <footer>
+       <p> كلية التقنية الصناعية -إدارة التوثيق والمعلومات والإعلام  </p>
+<p>جميع الحقوق محفوظة  &copy;   2026	 </p>  
+	 <p>
+	     برمجة وتنفيذ: هدى بدرالدين أبوغرسة
+	     </p>
+   <br>
+  </footer>
+</body>
+</html>

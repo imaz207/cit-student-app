@@ -1,0 +1,47 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>منظومة الجداول والنتائج وتنزيل المقررات</title><link rel="icon" href="admin/resultab.png "><link rel="stylesheet" href="../../assfolder/style.css"><link rel="stylesheet" href="../../assfolder/styletable.css"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap">
+<style id="requiredStyles">
+.required{font-family:Tajawal,sans-serif;color:#333;min-width:0;width:100%;box-sizing:border-box}.required *{box-sizing:border-box}.required .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:15px 0}.required .stat,.required .panel{background:white;border:1px solid #ddd;border-radius:9px;padding:15px}.required .stat{border-bottom:3px solid #e67e22}.required .stat strong{display:block;font-size:28px;margin-top:6px}.required .track{height:10px;background:#eee;border-radius:8px;overflow:hidden;margin:10px 0}.required .track span{display:block;height:100%;background:#e67e22}.required .tools{display:flex;flex-wrap:wrap;gap:8px;margin:15px 0}.required button{font:inherit;cursor:pointer;border:0;border-radius:5px;padding:9px 14px;background:#555;color:white}.required button.active,.required button.print{background:#d66b16}.required .scroll{overflow-x:auto}.required table{width:100%;border-collapse:collapse;min-width:530px;font-size:14px}.required th,.required td{border:1px solid #ccc;padding:9px;text-align:center;background:white;color:#333}.required thead th{background:#555;color:white}.required td.name{text-align:right}.required .done{color:#87500c;font-weight:700}.required .open{color:#b65a12;font-weight:700}.required .pending{color:#666}.required .identity{display:flex;flex-wrap:wrap;gap:10px 25px;margin:12px 0}.required [hidden]{display:none!important}.required h2{margin:0 0 12px}.required .empty{text-align:center;padding:20px}.container main{min-width:0}.required .remaining{font-size:13px;color:#666}@media(max-width:750px){.required .stats{grid-template-columns:repeat(2,minmax(0,1fr))}.required .stat{padding:10px}.required .stat strong{font-size:24px}}@media print{@page{size:A4 portrait;margin:10mm}body{margin:0}.required .tools{display:none}.required .panel{border:0;padding:0}.required table{min-width:0;font-size:11px}.required th,.required td{padding:5px}.required thead{display:table-header-group}.required tr{break-inside:avoid}.required .scroll{overflow:visible}.required thead th{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style></head><body>  
+  
+  
+   <header>
+    <div class="header-left">
+      <img src="../../assfolder/logo.png" alt="شعار الكلية">
+      <strong>كلية التقنية الصناعية- مصراتة </strong>
+    </div>
+    <div class="header-center">
+      <img src="admin/resultab.png " alt="شعار النظام">
+      <span>
+       اسم المستخدم:
+      <span style="color: #e67e22"> 
+            طالب تجريبي
+      
+      </span>
+      </span>
+    </div>
+  </header>
+<div class="container"><aside>
+  <h4>منظومة الجداول والنتائج وتنزيل المقررات</h4>
+  <nav>
+    <a href="dashboard.php">الرئيسية</a>
+        <a href="timetable.php">جدول المحاضرات</a>
+    <a href="exams.php">جدول الامتحانات النهائية</a>
+    <a href="courses.php">مقررات الفصل</a>
+    <a href="result.php">نتيجة الفصل</a>
+    <a href="coursesplan.php">المقررات المنجزة</a>
+    <a href="transcript.php">كشف الدرجات</a>
+    <a href="contact.php">التواصل</a>
+    <a href="thisterm.php">نموذج التقييم</a>
+    <a href="logout.php">الخروج</a>
+  </nav>
+</aside>
+<main><div class="main-header"><h1>المقررات المطلوبة من الطالب</h1></div><div class="required"><div class="stats"><div class="stat">إجمالي المقررات المطلوبة<strong>0</strong></div><div class="stat">المقررات المنجزة<strong>0</strong></div><div class="stat">المقررات المتاحة للتنزيل<strong>0</strong></div><div class="stat">المقررات غير المتاحة<strong>0</strong></div></div><div class="panel"><strong>نسبة إنجاز الخطة الدراسية: 0%</strong><div class="track"><span style="width:0%"></span></div><div class="remaining">المقررات المتبقية: 0</div></div><div class="tools"><button type="button" class="active" data-filter="all">جميع المقررات</button><button type="button" data-filter="done">المنجزة</button><button type="button" data-filter="open">المتاحة</button><button type="button" data-filter="pending">غير المتاحة</button><button type="button" class="print" onclick="printRequired()">طباعة الكشف</button></div><section id="requiredReport" class="panel"><h2>كشف المقررات المطلوبة</h2><div class="identity"><span>اسم الطالب: <b>طالب تجريبي</b></span><span>رقم القيد: 999999999</span><span>القسم / الشعبة: القسم العام</span></div><p id="filterTitle">جميع المقررات — 0</p><div class="scroll"><table><thead><tr><th>#</th><th>رقم المقرر</th><th>اسم المقرر</th><th>الإنجاز</th><th>الإتاحة</th></tr></thead><tbody><tr id="emptyRow" ><td colspan="5" class="empty">لا توجد مقررات في هذا العرض</td></tr></tbody></table></div></section></div></main></div>  <footer>
+       <p> كلية التقنية الصناعية -إدارة التوثيق والمعلومات والإعلام  </p>
+<p>جميع الحقوق محفوظة  &copy;   2026	 </p>  
+	 <p>
+	     برمجة وتنفيذ: هدى بدرالدين أبوغرسة
+	     </p>
+   <br>
+  </footer><script>
+const report=document.getElementById('requiredReport');const rows=[...report.querySelectorAll('tr[data-state]')];document.querySelectorAll('.required [data-filter]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.required [data-filter]').forEach(x=>x.classList.toggle('active',x===b));let n=0;rows.forEach(r=>{r.hidden=b.dataset.filter!=='all'&&r.dataset.state!==b.dataset.filter;if(!r.hidden)r.cells[0].textContent=++n;});document.getElementById('emptyRow').hidden=n!==0;document.getElementById('filterTitle').textContent=b.textContent+' — '+n;}));function printRequired(){const w=window.open('','_blank');if(!w){alert('يرجى السماح بالنوافذ المنبثقة للطباعة');return;}w.document.write('<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>كشف المقررات المطلوبة</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700&display=swap"><style>'+document.getElementById('requiredStyles').textContent+'</style></head><body><div class="required">'+report.outerHTML+'</div></body></html>');w.document.close();w.onload=async()=>{if(w.document.fonts)await w.document.fonts.ready;w.focus();w.print();};}
+</script></body></html>

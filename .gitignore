@@ -1,0 +1,26 @@
+# Rust
+/target/
+**/target/
+
+# Node / frontend
+node_modules/
+dist/
+.vite/
+
+# Tauri generated
+src-tauri/gen/
+
+# Local data / secrets
+*.db
+*.db-shm
+*.db-wal
+*.log
+.env
+.env.*
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

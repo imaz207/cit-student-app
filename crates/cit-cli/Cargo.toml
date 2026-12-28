@@ -1,0 +1,21 @@
+[package]
+name = "cit-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Developer CLI to smoke-test cit-core and cit-ai without the GUI."
+
+[[bin]]
+name = "cit-cli"
+path = "src/main.rs"
+
+[dependencies]
+cit-core = { path = "../cit-core" }
+cit-ai = { path = "../cit-ai" }
+clap = { version = "4", features = ["derive", "env"] }
+tokio.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>جدول الامتحانات النهائية</title>
+    <link rel="icon" href="admin/resultab.png">
+    <link rel="stylesheet" href="../assfolder/style.css">
+    <link rel="stylesheet" href="../assfolder/styletable.css">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap">
+    <style>.container>main{min-width:0}</style>
+</head>
+<body>
+  
+  
+  
+   <header>
+    <div class="header-left">
+      <img src="../../assfolder/logo.png" alt="شعار الكلية">
+      <strong>كلية التقنية الصناعية- مصراتة </strong>
+    </div>
+    <div class="header-center">
+      <img src="admin/resultab.png" alt="شعار النظام">
+      <span>
+       اسم المستخدم:
+      <span style="color: #e67e22"> 
+            طالب تجريبي
+      
+      </span>
+      </span>
+    </div>
+  </header>
+<div class="container">
+    <aside>
+  <h4>منظومة الجداول والنتائج وتنزيل المقررات</h4>
+  <nav>
+    <a href="dashboard.php">الرئيسية</a>
+        <a href="timetable.php">جدول المحاضرات</a>
+    <a href="exams.php">جدول الامتحانات النهائية</a>
+    <a href="courses.php">مقررات الفصل</a>
+    <a href="result.php">نتيجة الفصل</a>
+    <a href="coursesplan.php">المقررات المنجزة</a>
+    <a href="transcript.php">كشف الدرجات</a>
+    <a href="contact.php">التواصل</a>
+    <a href="thisterm.php">نموذج التقييم</a>
+    <a href="logout.php">الخروج</a>
+  </nav>
+</aside>
+    <main>
+            <style>
+        .cit-exam,.cit-exam *{box-sizing:border-box}
+        .cit-exam{font-family:Tajawal,Arial,sans-serif;background:#fff;color:#333;border:1px solid #ddd;border-top:4px solid #df791c;border-radius:10px;padding:18px;margin:16px 0;min-width:0}
+        .cit-exam-head{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;border-bottom:1px solid #eee;padding-bottom:13px;margin-bottom:14px}
+        .cit-exam h1,.cit-exam h2{margin:0 0 6px;font-size:23px}
+        .cit-exam p{margin:5px 0;line-height:1.55}
+        .cit-exam-term{background:#fff3e6;color:#a4520c;padding:8px 12px;border-radius:5px;font-size:13px;font-weight:700}
+        .cit-exam-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 16px}
+        .cit-exam-stat{padding:10px 13px;background:#f5f5f5;border:1px solid #ddd;border-radius:6px}
+        .cit-exam-stat b{color:#bc5810}
+        .cit-exam-button{background:#df791c;color:#fff;border:0;border-radius:6px;padding:10px 16px;font:700 14px Tajawal,Arial,sans-serif;cursor:pointer}
+        .cit-exam-scroll{overflow-x:auto}
+        .cit-exam table{width:100%;min-width:430px;border-collapse:collapse;margin:0}
+        .cit-exam th,.cit-exam td{border:1px solid #ddd;padding:10px;text-align:center;vertical-align:middle}
+        .cit-exam th{background:#444;color:#fff}
+        .cit-exam td{background:white}
+        .cit-exam .exam-name{text-align:right}
+        .cit-exam .exam-day{background:#fff3e6;color:#a4520c;font-weight:700;white-space:nowrap}
+        .cit-exam .exam-warning{color:#934a14;background:#fff7e9;border-right:4px solid #df791c;padding:10px;margin:12px 0}
+        .cit-exam .exam-empty{text-align:center;color:#666;padding:30px 10px}
+        .cit-exam-unpublished{padding:25px 18px;background:#fff5e9;border:1px solid #efdabd;border-right:5px solid #df791c;border-radius:8px;margin-top:15px}
+        .cit-exam-unpublished strong{display:block;font-size:18px;color:#a4520c;margin-bottom:6px}
+        .cit-exam .exam-date{display:block;margin-top:4px;color:#333;font-size:14px;font-weight:500}
+        .cit-exam-brand{display:none}
+        @media(max-width:600px){.cit-exam{padding:12px}.cit-exam h1{font-size:20px}.cit-exam td,.cit-exam th{padding:7px}}
+        @page{size:A4 portrait;margin:10mm}
+        @media print{
+            body *:not(#cit-exam-print):not(#cit-exam-print *):not(:has(#cit-exam-print)){display:none!important}
+            html,body,.container,.container>main{width:100%!important;margin:0!important;padding:0!important;height:auto!important;display:block!important;overflow:visible!important;background:#fff!important}
+            #cit-exam-print{width:100%;padding:0;margin:0;border:none;box-shadow:none}
+            .cit-exam .no-print{display:none!important}
+            .cit-exam-brand{display:block;text-align:center;margin-bottom:12px}
+            .cit-exam-scroll{overflow:visible}
+            .cit-exam table{min-width:0;table-layout:auto}
+            .cit-exam th{color:#222!important;background:#eee!important}
+            .cit-exam tr{break-inside:avoid} .cit-exam thead{display:table-header-group}
+        }
+    </style>
+    <section class="cit-exam" id="cit-exam-print">
+        <div class="cit-exam-brand">
+            <img src="../assfolder/logo.png" alt="شعار الكلية" width="65">
+            <h2>كلية التقنية الصناعية – مصراتة</h2>
+        </div>
+        <div class="cit-exam-head">
+            <div>
+                <h1>جدول الامتحانات النهائية</h1>
+                <p>طالب تجريبي — رقم القيد: 999999999</p>
+            </div>
+            <span class="cit-exam-term">خريف 2027/26</span>        </div>
+                        <div class="cit-exam-summary">
+            <span class="cit-exam-stat">المواعيد المحددة: <b>6</b></span>
+                                                    <button type="button" class="cit-exam-button no-print" onclick="window.print()">طباعة الجدول</button>
+                    </div>
+                            <div class="cit-exam-scroll">
+                <table>
+                    <thead>
+                        <tr><th>#</th><th>يوم الامتحان</th><th>رمز المقرر</th><th>اسم المقرر</th>
+                                                    </tr>
+                    </thead>
+                    <tbody>
+                                                    <tr>
+                                <td>1</td>
+                                <td class="exam-day">
+                                    اليوم 1                                                                            <span class="exam-date">السبت</span>
+                                        <span class="exam-date" dir="ltr">02/01/2027</span>
+                                                                    </td>
+                                <td>ع26102</td>
+                                <td class="exam-name">رياضة 1                                                                    </td>
+                                                            </tr>
+                                                    <tr>
+                                <td>2</td>
+                                <td class="exam-day">
+                                    اليوم 3                                                                            <span class="exam-date">الاثنين</span>
+                                        <span class="exam-date" dir="ltr">04/01/2027</span>
+                                                                    </td>
+                                <td>ع26103</td>
+                                <td class="exam-name">برمجة 1                                                                    </td>
+                                                            </tr>
+                                                    <tr>
+                                <td>3</td>
+                                <td class="exam-day">
+                                    اليوم 6                                                                            <span class="exam-date">الخميس</span>
+                                        <span class="exam-date" dir="ltr">07/01/2027</span>
+                                                                    </td>
+                                <td>ع26106</td>
+                                <td class="exam-name">مهارات عامة                                                                    </td>
+                                                            </tr>
+                                                    <tr>
+                                <td>4</td>
+                                <td class="exam-day">
+                                    اليوم 8                                                                            <span class="exam-date">الأحد</span>
+                                        <span class="exam-date" dir="ltr">10/01/2027</span>
+                                                                    </td>
+                                <td>ع26105</td>
+                                <td class="exam-name">فيزياء 1                                                                    </td>
+                                                            </tr>
+                                                    <tr>
+                                <td>5</td>
+                                <td class="exam-day">
+                                    اليوم 10                                                                            <span class="exam-date">الثلاثاء</span>
+                                        <span class="exam-date" dir="ltr">12/01/2027</span>
+                                                                    </td>
+                                <td>ع26104</td>
+                                <td class="exam-name">مصطلحات فنية 1                                                                    </td>
+                                                            </tr>
+                                                    <tr>
+                                <td>6</td>
+                                <td class="exam-day">
+                                    اليوم 12                                                                            <span class="exam-date">الخميس</span>
+                                        <span class="exam-date" dir="ltr">14/01/2027</span>
+                                                                    </td>
+                                <td>ع26101</td>
+                                <td class="exam-name">أسس رياضة                                                                    </td>
+                                                            </tr>
+                                            </tbody>
+                </table>
+            </div>
+                            </section>
+        </main>
+</div>
+  <footer>
+       <p> كلية التقنية الصناعية -إدارة التوثيق والمعلومات والإعلام  </p>
+<p>جميع الحقوق محفوظة  &copy;   2026	 </p>  
+	 <p>
+	     برمجة وتنفيذ: هدى بدرالدين أبوغرسة
+	     </p>
+   <br>
+  </footer></body>
+</html>
+

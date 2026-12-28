@@ -1,0 +1,673 @@
+
+<!DOCTYPE html>
+
+<html lang="ar" dir="rtl">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>
+        منظومة الجداول والنتائج وتنزيل المقررات
+    </title>
+
+    <link
+        rel="icon"
+        type="image/x-icon"
+        href="admin/resultab.png "
+    >
+
+    <link
+        rel="stylesheet"
+        href="../../assfolder/style.css"
+    >
+
+    <link
+        rel="stylesheet"
+        href="../../assfolder/styletable.css"
+    >
+
+    <style>
+
+        /* =====================================================
+           التواصل مع إدارة التسجيل
+        ===================================================== */
+
+        .communication-box {
+            width: 100%;
+            margin-top: 20px;
+        }
+
+
+        .communication-header {
+            background: #f28c28;
+            color: #fff;
+            padding: 18px 20px;
+            border-radius: 12px 12px 0 0;
+
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+
+            gap: 15px;
+        }
+
+
+        .communication-header h2 {
+            margin: 0;
+            font-size: 21px;
+        }
+
+
+        .communication-header p {
+            margin: 5px 0 0;
+            font-size: 13px;
+            opacity: .95;
+        }
+
+
+        .message-count {
+            background: rgba(255,255,255,.18);
+            border-radius: 30px;
+            padding: 8px 14px;
+            white-space: nowrap;
+            font-size: 13px;
+        }
+
+
+        /* =====================================================
+           التنبيهات
+        ===================================================== */
+
+        .communication-alert {
+            padding: 12px 15px;
+            margin: 15px 0;
+            border-radius: 8px;
+            font-size: 14px;
+        }
+
+
+        .communication-alert.success {
+            background: #e8f7ee;
+            color: #18733a;
+            border: 1px solid #b9e7c9;
+        }
+
+
+        .communication-alert.error {
+            background: #fdecec;
+            color: #a12626;
+            border: 1px solid #f3bcbc;
+        }
+
+
+        /* =====================================================
+           منطقة المحادثة
+        ===================================================== */
+
+        .messages-container {
+            background: #f5f6f8;
+            border: 1px solid #e2e2e2;
+
+            min-height: 250px;
+            max-height: 600px;
+
+            overflow-y: auto;
+
+            padding: 20px;
+        }
+
+
+        .no-messages {
+            text-align: center;
+            padding: 60px 20px;
+            color: #777;
+        }
+
+
+        .no-messages i {
+            font-size: 45px;
+            margin-bottom: 15px;
+            display: block;
+            color: #bbb;
+        }
+
+
+        /* =====================================================
+           الرسالة
+        ===================================================== */
+
+        .message-row {
+            display: flex;
+            width: 100%;
+            margin-bottom: 18px;
+        }
+
+
+        .message-row.student {
+            justify-content: flex-start;
+        }
+
+
+        .message-row.admin {
+            justify-content: flex-end;
+        }
+
+
+        .message-card {
+            max-width: 75%;
+            min-width: 180px;
+
+            padding: 13px 15px;
+
+            border-radius: 14px;
+
+            box-shadow: 0 2px 7px rgba(0,0,0,.06);
+
+            position: relative;
+        }
+
+
+        .message-row.student .message-card {
+            background: #fff1e4;
+            border: 1px solid #f5d1b1;
+
+            border-bottom-right-radius: 3px;
+        }
+
+
+        .message-row.admin .message-card {
+            background: #fff;
+            border: 1px solid #ddd;
+
+            border-bottom-left-radius: 3px;
+        }
+
+
+        .message-author {
+            font-size: 12px;
+            font-weight: bold;
+            margin-bottom: 7px;
+        }
+
+
+        .message-row.student .message-author {
+            color: #e06d08;
+        }
+
+
+        .message-row.admin .message-author {
+            color: #555;
+        }
+
+
+        .message-text {
+            color: #333;
+            font-size: 15px;
+            line-height: 1.8;
+
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+
+        .message-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+
+            gap: 12px;
+
+            margin-top: 9px;
+            padding-top: 7px;
+
+            border-top: 1px solid rgba(0,0,0,.07);
+
+            font-size: 11px;
+            color: #888;
+        }
+
+
+        .message-status {
+            font-size: 11px;
+        }
+
+
+        .status-new {
+            color: #d97706;
+        }
+
+
+        .status-done {
+            color: #198754;
+        }
+
+
+        /* =====================================================
+           نموذج إرسال الرسالة
+        ===================================================== */
+
+        .send-message-box {
+            background: #fff;
+            border: 1px solid #ddd;
+
+            padding: 18px;
+
+            border-radius: 0 0 12px 12px;
+        }
+
+
+        .send-message-title {
+            font-weight: bold;
+            margin-bottom: 10px;
+            color: #333;
+        }
+
+
+        .student-message-input {
+            width: 100%;
+            min-height: 110px;
+
+            resize: vertical;
+
+            border: 1px solid #ccc;
+            border-radius: 9px;
+
+            padding: 12px;
+
+            font-family: inherit;
+            font-size: 15px;
+
+            outline: none;
+
+            box-sizing: border-box;
+        }
+
+
+        .student-message-input:focus {
+            border-color: #f28c28;
+            box-shadow: 0 0 0 2px rgba(242,140,40,.12);
+        }
+
+
+        .send-message-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+
+            gap: 10px;
+
+            margin-top: 10px;
+        }
+
+
+        .message-hint {
+            color: #888;
+            font-size: 12px;
+        }
+
+
+        .send-message-btn {
+            border: none;
+            background: #f28c28;
+            color: #fff;
+
+            padding: 10px 22px;
+
+            border-radius: 8px;
+
+            font-family: inherit;
+            font-size: 14px;
+
+            cursor: pointer;
+
+            transition: .2s;
+        }
+
+
+        .send-message-btn:hover {
+            background: #df7714;
+        }
+
+
+        /* =====================================================
+           معلومات الطالب
+        ===================================================== */
+
+        .communication-student-info {
+            display: flex;
+            flex-wrap: wrap;
+
+            gap: 8px;
+
+            margin-bottom: 15px;
+        }
+
+
+        .student-info-item {
+            background: #f7f7f7;
+
+            border: 1px solid #e5e5e5;
+
+            border-radius: 7px;
+
+            padding: 7px 11px;
+
+            font-size: 12px;
+            color: #666;
+        }
+
+
+        .student-info-item strong {
+            color: #333;
+        }
+
+
+        /* =====================================================
+           متجاوب
+        ===================================================== */
+
+        @media (max-width: 700px) {
+
+            .communication-header {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+
+
+            .message-card {
+                max-width: 90%;
+            }
+
+
+            .messages-container {
+                padding: 12px;
+            }
+
+
+            .send-message-footer {
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+
+            .send-message-btn {
+                width: 100%;
+            }
+
+        }
+
+    </style>
+
+</head>
+
+
+<body>
+
+
+  
+  
+  
+   <header>
+    <div class="header-left">
+      <img src="../../assfolder/logo.png" alt="شعار الكلية">
+      <strong>كلية التقنية الصناعية- مصراتة </strong>
+    </div>
+    <div class="header-center">
+      <img src="admin/resultab.png " alt="شعار النظام">
+      <span>
+       اسم المستخدم:
+      <span style="color: #e67e22"> 
+            طالب تجريبي
+      
+      </span>
+      </span>
+    </div>
+  </header>
+
+
+<div class="container">
+
+    <aside>
+  <h4>منظومة الجداول والنتائج وتنزيل المقررات
+</h4>
+  <nav>
+    <a href="dashboard.php">الرئيسية</a>
+        <a href="timetable.php">جدول المحاضرات</a>
+    <a href="exams.php">جدول الامتحانات النهائية</a>
+    <a href="courses.php">مقررات الفصل</a>
+    <a href="result.php">نتيجة الفصل</a>
+    <a href="coursesplan.php">المقررات المنجزة</a>
+    <a href="transcript.php">كشف الدرجات</a>
+    <a href="contact.php">التواصل</a>
+    <a href="thisterm.php">نموذج التقييم</a>
+    <a href="logout.php">الخروج</a>
+  </nav>
+</aside>
+
+
+    <main>
+
+        <form method="POST">
+
+            <div class="main-header">
+
+                <h1>الصفحة الرئيسية</h1>
+
+            </div>
+
+        </form>
+
+
+        <!-- =================================================
+             نظام التواصل
+        ================================================== -->
+
+        <div class="communication-box">
+
+
+            <div class="communication-header">
+
+                <div>
+
+                    <h2>
+                        <i class="fa fa-comments"></i>
+التواصل                    </h2>
+
+                    <p>
+                        يمكنك إرسال استفسارك أو ملاحظتك إ 
+                    </p>
+
+                </div>
+
+
+                <div class="message-count">
+
+                    عدد الرسائل:
+                    0
+                    
+                </div>
+
+            </div>
+
+
+            <!-- =================================================
+                 معلومات الطالب
+            ================================================== -->
+
+            <div class="communication-student-info">
+
+                <div class="student-info-item">
+
+                    الطالب:
+
+                    <strong>
+                        طالب تجريبي                    </strong>
+
+                </div>
+
+
+                <div class="student-info-item">
+
+                    رقم القيد:
+
+                    <strong>
+                        999999999                    </strong>
+
+                </div>
+
+
+                <div class="student-info-item">
+
+                    القسم:
+
+                    <strong>
+                        القسم العام                    </strong>
+
+                </div>
+
+            </div>
+
+
+            <!-- =================================================
+                 التنبيه
+            ================================================== -->
+
+            
+
+            <!-- =================================================
+                 الرسائل
+            ================================================== -->
+
+            <div
+                class="messages-container"
+                id="messagesContainer"
+            >
+
+                
+                    <div class="no-messages">
+
+                        <i class="fa fa-comments"></i>
+
+                        <div>
+                            لا توجد رسائل حتى الآن
+                        </div>
+
+                        <small>
+                            يمكنك إرسال رسالة إلى إدارة التسجيل من النموذج أدناه.
+                        </small>
+
+                    </div>
+
+
+                
+            </div>
+
+
+            <!-- =================================================
+                 إرسال رسالة
+            ================================================== -->
+
+            <div class="send-message-box">
+
+
+                <div class="send-message-title">
+
+                    <i class="fa fa-paper-plane"></i>
+
+                    إرسال رسالة جديدة إلى إدارة التسجيل
+
+                </div>
+
+
+                <textarea
+                    name="student_message"
+                    class="student-message-input"
+                    maxlength="400"
+                    placeholder="اكتب رسالتك أو استفسارك هنا..."
+                    required
+                ></textarea>
+
+
+                <div class="send-message-footer">
+
+
+                    <div class="message-hint">
+
+                        الحد الأقصى للرسالة 400 حرف
+
+                    </div>
+
+
+                    <button
+                        type="submit"
+                        name="send_student_message"
+                        class="send-message-btn"
+                    >
+
+                        <i class="fa fa-paper-plane"></i>
+
+                        إرسال الرسالة
+
+                    </button>
+
+
+                </div>
+
+
+            </div>
+
+
+        </div>
+
+
+        <br><br>
+
+
+    </main>
+
+</div>
+
+
+  <footer>
+       <p> كلية التقنية الصناعية -إدارة التوثيق والمعلومات والإعلام  </p>
+<p>جميع الحقوق محفوظة  &copy;   2026	 </p>  
+	 <p>
+	     برمجة وتنفيذ: هدى بدرالدين أبوغرسة
+	     </p>
+   <br>
+  </footer>
+
+<script>
+
+    /*
+     * الانتقال تلقائيًا إلى آخر رسالة
+     */
+
+    document.addEventListener(
+        'DOMContentLoaded',
+        function () {
+
+            const messagesContainer =
+                document.getElementById('messagesContainer');
+
+            if (messagesContainer) {
+
+                messagesContainer.scrollTop =
+                    messagesContainer.scrollHeight;
+            }
+
+        }
+    );
+
+</script>
+
+
+</body>
+
+</html>

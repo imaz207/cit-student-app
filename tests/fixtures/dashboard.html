@@ -1,0 +1,65 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>منظومة الجداول والنتائج وتنزيل المقررات
+</title><link rel="icon" href="admin/resultab.png"><link rel="stylesheet" href="../../assfolder/style.css"><link rel="stylesheet" href="../../assfolder/styletable.css"><style>
+@import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap');
+.container>main{min-width:0;flex:1;max-width:100%;box-sizing:border-box}.sd{font-family:Tajawal,Arial,sans-serif;color:#333;padding:12px;max-width:100%}.sd *{box-sizing:border-box}.sd h2,.sd h3{margin:0 0 12px}.sd .panel,.sd .metric{background:white;border:1px solid #ddd;border-radius:9px;padding:16px}.sd .hero{display:flex;align-items:center;gap:18px;border-right:4px solid #e67e22}.sd .hero img{width:100px;height:120px;object-fit:cover;border-radius:8px}.sd .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:15px 0}.sd .metric{border-bottom:3px solid #e67e22}.sd .metric strong{display:block;font-size:25px;margin-top:8px}.sd .layout{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0}.sd .bar{height:12px;background:#eee;border-radius:8px;overflow:hidden}.sd .bar span{display:block;height:100%;background:#e67e22}.sd .trend{margin:12px 0}.sd .trend label{display:block;margin-bottom:5px}.sd .trend .bar{height:8px}.sd .info{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}.sd .info div{padding:10px;background:#f6f6f6;border-radius:5px;overflow-wrap:anywhere}.sd small{display:block;color:#666}.sd input{width:100%;padding:9px;border:1px solid #ccc;border-radius:5px;font:inherit}.sd button{background:#d65e16;color:white;border:0;padding:10px 18px;border-radius:5px;font:inherit;cursor:pointer;margin-top:12px}.sd .notice{padding:10px;background:#fff4e8;border:1px solid #ddd;margin:10px 0}.sd .scroll{max-height:320px;overflow:auto}@media(max-width:800px){.sd .layout{grid-template-columns:1fr}.sd{padding:6px}.sd .hero img{width:75px;height:90px}}@media print{.sd button{display:none}}
+</style></head><body>  
+  
+  
+   <header>
+    <div class="header-left">
+      <img src="../../assfolder/logo.png" alt="شعار الكلية">
+      <strong>كلية التقنية الصناعية- مصراتة </strong>
+    </div>
+    <div class="header-center">
+      <img src="admin/resultab.png " alt="شعار النظام">
+      <span>
+       اسم المستخدم:
+      <span style="color: #e67e22"> 
+            طالب تجريبي
+      
+      </span>
+      </span>
+    </div>
+  </header>
+<div class="container"><aside>
+  <h4>منظومة الجداول والنتائج وتنزيل المقررات
+</h4>
+  <nav>
+    <a href="dashboard.php">الرئيسية</a>
+        <a href="timetable.php">جدول المحاضرات</a>
+    <a href="exams.php">جدول الامتحانات النهائية</a>
+    <a href="courses.php">مقررات الفصل</a>
+    <a href="result.php">نتيجة الفصل</a>
+    <a href="coursesplan.php">المقررات المنجزة</a>
+    <a href="transcript.php">كشف الدرجات</a>
+    <a href="contact.php">التواصل</a>
+    <a href="thisterm.php">نموذج التقييم</a>
+    <a href="logout.php">الخروج</a>
+  </nav>
+</aside>
+<main><div class="sd"><div class="main-header"><h1>الصفحة الرئيسية</h1></div>
+<div class="panel hero"><img src="admin/profilepics/erp-sample.png" alt="صورة الطالب" onerror="this.onerror=null;this.src='admin/profilepics/default.png'"><div><h2>طالب تجريبي</h2><p>رقم القيد: 999999999 | القسم العام</p><strong>خريف 2027/26</strong></div></div>
+<div class="metrics"><div class="metric">المعدل التراكمي<strong>—</strong></div><div class="metric">آخر معدل فصلي<strong>—</strong></div><div class="metric">الوحدات المنجزة<strong>0</strong></div><div class="metric">المقررات المنجزة<strong>0</strong></div><div class="metric">مقررات الفصل الحالي<strong>6</strong></div><div class="metric">وحدات الفصل الحالي<strong>16</strong></div><div class="metric">المحاضرات المسجلة<strong>115</strong></div><div class="metric">ساعات الغياب<strong>93</strong></div><div class="metric">نسبة الغياب<strong>38.43%</strong></div></div>
+<div class="layout"><section class="panel"><h3>إنجاز الخطة الدراسية</h3><p>لا توجد بيانات للخطة الدراسية.</p></section><section class="panel"><h3>تطور المعدل عبر الفصول</h3><div class="scroll"><p>لا توجد نتائج معتمدة.</p></div></section></div>
+<section class="panel" id="sd-profile"><h3>البيانات الشخصية</h3><form method="post"><input type="hidden" name="csrf" value="sample-csrf-token"><div class="info"><div><small>رقم القيد</small><strong>999999999</strong></div><div><small>رقم التسلسل</small><strong>1001</strong></div><div><small>القسم العلمي</small><strong>القسم العام</strong></div><div><small>تاريخ الميلاد</small><strong>2005-01-01</strong></div><div><small>رقم الهاتف</small><strong></strong></div><div><label for="sd-email">البريد الإلكتروني</label><input id="sd-email" type="email" name="citemail" value="student@example.com"></div></div><button type="submit" name="submit">حفظ البريد الإلكتروني</button> <button type="button" onclick="sdPrint()">طباعة</button></form></section></div></main></div>  <footer>
+       <p> كلية التقنية الصناعية -إدارة التوثيق والمعلومات والإعلام  </p>
+<p>جميع الحقوق محفوظة  &copy;   2026	 </p>  
+	 <p>
+	     برمجة وتنفيذ: هدى بدرالدين أبوغرسة
+	     </p>
+   <br>
+  </footer><script>
+function sdPrint(){
+ const source=document.querySelector('.sd'); if(!source)return;
+ const w=window.open('','_blank'); if(!w){alert('يرجى السماح بالنوافذ المنبثقة للطباعة');return;}
+ const copy=source.cloneNode(true);
+ copy.querySelectorAll('button,.notice').forEach(el=>el.remove());
+ const email=copy.querySelector('#sd-email'); if(email){const value=document.createElement('strong');value.textContent=document.querySelector('#sd-email').value;email.replaceWith(value);}
+ const css=document.querySelector('style').textContent;
+ w.document.open();w.document.write('<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>البيانات الأكاديمية للطالب</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap"><style>'+css+' @page{size:A4 portrait;margin:10mm}body{margin:0;color:#222}.sd{padding:0}.sd .metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.sd .layout{grid-template-columns:1fr 1fr}.sd .panel,.sd .metric{padding:9px;break-inside:avoid}.sd .scroll{max-height:none;overflow:visible}.sd .metric strong{font-size:19px}.sd .trend{break-inside:avoid}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style></head><body></body></html>');
+ w.document.body.appendChild(w.document.importNode(copy,true));
+ w.document.close();let printed=false;const run=()=>{if(printed||w.closed)return;printed=true;w.focus();w.print();};
+ const ready=()=>{Promise.all([w.document.fonts?w.document.fonts.ready:Promise.resolve(),...Array.from(w.document.images).map(img=>img.decode?img.decode().catch(()=>{}):Promise.resolve())]).then(run);};
+ if(w.document.readyState==='complete')ready();else w.addEventListener('load',ready,{once:true});setTimeout(run,2500);
+}
+</script></body></html>
