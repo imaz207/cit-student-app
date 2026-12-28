@@ -171,11 +171,10 @@
     padding: 22px 26px;
     border-radius: 20px;
     overflow: hidden;
-    color: #fff;
-    background:
-      radial-gradient(90% 150% at 100% 0%, rgba(251, 146, 60, 0.3), transparent 58%),
-      linear-gradient(135deg, #262b33 0%, #1c1f25 60%, #23272e 100%);
-    box-shadow: var(--shadow-md);
+    color: var(--hero-text);
+    background: var(--hero-bg);
+    border: 1px solid var(--hero-border);
+    box-shadow: var(--hero-shadow);
   }
   .tr-id {
     min-width: 0;
@@ -186,7 +185,7 @@
     gap: 6px;
     font-size: 12.5px;
     font-weight: 700;
-    color: #fdba74;
+    color: var(--hero-accent);
   }
   .tr-name {
     margin-top: 4px;
@@ -194,6 +193,7 @@
     font-weight: 800;
     line-height: 1.45;
     overflow-wrap: anywhere;
+    color: var(--hero-text);
   }
   .tr-sub {
     display: flex;
@@ -207,9 +207,9 @@
     gap: 5px;
     padding: 3px 10px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.09);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #e4e8ed;
+    background: var(--hero-chip-bg);
+    border: 1px solid var(--hero-chip-border);
+    color: var(--hero-chip-text);
     font-size: 12px;
     font-weight: 500;
     line-height: 1.6;
@@ -223,19 +223,19 @@
     gap: 2px;
     padding: 12px 20px;
     border-radius: 16px;
-    background: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: var(--hero-panel-bg);
+    border: 1px solid var(--hero-panel-border);
   }
   .tr-gpa-label {
     font-size: 12px;
     font-weight: 600;
-    color: #cbd2da;
+    color: var(--hero-panel-label);
   }
   .tr-gpa-val {
     font-size: 34px;
     font-weight: 800;
     line-height: 1.25;
-    color: #fdba74;
+    color: var(--hero-accent);
   }
 
   .tr-pairs {

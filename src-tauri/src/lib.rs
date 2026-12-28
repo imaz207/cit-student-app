@@ -52,6 +52,7 @@ pub fn run() {
             commands::bootstrap,
             commands::get_cached,
             commands::login,
+            commands::login_saved,
             commands::sync_now,
             commands::logout,
             commands::list_accounts,

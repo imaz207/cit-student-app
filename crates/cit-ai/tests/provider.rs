@@ -379,3 +379,82 @@ async fn cancel_before_response_headers_returns_cancelled() {
         .expect_err("should be cancelled");
     assert!(matches!(err, AiError::Cancelled));
 }
+
+#[test]
+fn rejects_base_url_with_credentials_or_excessive_length() {
+    assert!(normalize_base_url("https://user:pass@api.example.com/v1").is_err());
+    assert!(normalize_base_url("https://user@api.example.com/v1").is_err());
+    let long = format!("https://api.example.com/{}", "a".repeat(600));
+    assert!(normalize_base_url(&long).is_err());
+}
+
+#[tokio::test]
+async fn rejects_oversized_sse_line_and_non_stream_body() {
+    let server = MockServer::start().await;
+    // One giant SSE line without a newline.
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            format!("data: {}", "a".repeat(1024 * 1024 + 64)),
+            "text/event-stream",
+        ))
+        .mount(&server)
+        .await;
+
+    let client = AiClient::new(&format!("{}/v1", server.uri()), "k").unwrap();
+    let messages = vec![json!({"role": "user", "content": "hi"})];
+    let req = ChatRequest {
+        model: "m",
+        messages: &messages,
+        tools: None,
+        stream: true,
+        max_tokens: None,
+        temperature: None,
+    };
+    let err = client
+        .chat_stream(&req, None, &CancellationToken::new())
+        .await
+        .expect_err("oversized SSE line should be rejected");
+    match err {
+        AiError::Protocol(m) => assert!(m.contains("أطول من الحد"), "{m}"),
+        other => panic!("unexpected: {other:?}"),
+    }
+
+    // A plain JSON response bigger than the non-stream limit.
+    let server2 = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw("x".repeat(8 * 1024 * 1024 + 64), "application/json"),
+        )
+        .mount(&server2)
+        .await;
+    let client2 = AiClient::new(&format!("{}/v1", server2.uri()), "k").unwrap();
+    let err = client2
+        .chat_stream(&req, None, &CancellationToken::new())
+        .await
+        .expect_err("oversized body should be rejected");
+    match err {
+        AiError::Protocol(m) => assert!(m.contains("أكبر من الحد"), "{m}"),
+        other => panic!("unexpected: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn models_list_is_capped() {
+    let server = MockServer::start().await;
+    let data: Vec<Value> = (0..1500)
+        .map(|i| json!({"id": format!("model-{i:04}")}))
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": data})))
+        .mount(&server)
+        .await;
+    let client = AiClient::new(&format!("{}/v1", server.uri()), "k").unwrap();
+    let models = client.list_models().await.unwrap();
+    assert_eq!(models.len(), 1000);
+    assert_eq!(models.first().unwrap(), "model-0000");
+    assert_eq!(models.last().unwrap(), "model-0999");
+}

@@ -228,11 +228,10 @@
     gap: 16px;
     padding: 22px 26px;
     border-radius: 20px;
-    color: #fff;
-    background:
-      radial-gradient(90% 150% at 0% 0%, rgba(251, 146, 60, 0.32), transparent 58%),
-      linear-gradient(135deg, #262b33 0%, #1c1f25 60%, #23272e 100%);
-    box-shadow: var(--shadow-md);
+    color: var(--hero-text);
+    background: var(--hero-bg);
+    border: 1px solid var(--hero-border);
+    box-shadow: var(--hero-shadow);
   }
   .ph-top {
     display: flex;
@@ -249,13 +248,14 @@
     gap: 6px;
     font-size: 12.5px;
     font-weight: 700;
-    color: #fdba74;
+    color: var(--hero-accent);
   }
   .ph-name {
     margin-top: 6px;
     font-size: 23px;
     font-weight: 800;
     line-height: 1.45;
+    color: var(--hero-text);
   }
   .ph-chips {
     display: flex;
@@ -269,15 +269,15 @@
     gap: 6px;
     padding: 3px 10px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.09);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #e9edf1;
+    background: var(--hero-chip-bg);
+    border: 1px solid var(--hero-chip-border);
+    color: var(--hero-chip-text);
     font-size: 12.5px;
     font-weight: 600;
     line-height: 1.6;
   }
   .ph-chip-k {
-    color: #a9b2bd;
+    color: var(--hero-panel-label);
     font-weight: 500;
   }
   .ph-box {
@@ -289,19 +289,19 @@
     gap: 2px;
     padding: 12px 18px;
     border-radius: 16px;
-    background: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: var(--hero-panel-bg);
+    border: 1px solid var(--hero-panel-border);
   }
   .ph-box-label {
     font-size: 12px;
     font-weight: 600;
-    color: #cbd2da;
+    color: var(--hero-panel-label);
   }
   .ph-box-val {
     font-size: 30px;
     font-weight: 800;
     line-height: 1.25;
-    color: #fdba74;
+    color: var(--hero-accent);
   }
   .ph-bar {
     display: flex;
@@ -309,7 +309,7 @@
     gap: 8px;
   }
   .ph-bar .progress {
-    background: rgba(255, 255, 255, 0.14);
+    background: var(--hero-progress-bg);
     height: 10px;
   }
   .ph-bar .progress-bar {
@@ -322,7 +322,7 @@
     flex-wrap: wrap;
     gap: 6px 18px;
     font-size: 12.5px;
-    color: #c9d0d8;
+    color: var(--hero-muted);
   }
 
   .plan-search {

@@ -8,8 +8,21 @@ import {
   onSyncEvent,
   onAssistantEvent,
   onNavigateEvent,
+  enableMockMode,
+  isMockMode,
+  mockModule,
 } from '../api';
-import { SECTION_KEYS, type AccountRecord, type CachedData, type NavigateEvent, type SectionKey, type SectionOutcome, type SyncEvent, type SyncReport } from '../types';
+import {
+  SECTION_KEYS,
+  type AccountRecord,
+  type CachedData,
+  type LoginResult,
+  type NavigateEvent,
+  type SectionKey,
+  type SectionOutcome,
+  type SyncEvent,
+  type SyncReport,
+} from '../types';
 import { assistant } from './assistant.svelte';
 
 export type Screen =
@@ -69,6 +82,7 @@ export interface TimetableFocus {
 }
 
 const THEME_KEY = 'cit.theme';
+const PHOTO_KEY = 'cit.showPhoto';
 
 class AppStore {
   booted = $state(false);
@@ -76,6 +90,12 @@ class AppStore {
   cached = $state<CachedData | null>(null);
   screen = $state<Screen>('dashboard');
   theme = $state<Theme>('light');
+  /** Whether the profile photo is shown (remembered on this device). */
+  showPhoto = $state(true);
+
+  // Floating assistant widget (bottom-left dock).
+  chatOpen = $state(false);
+  chatReturnScreen: Screen = 'dashboard';
 
   toasts = $state<Toast[]>([]);
 
@@ -142,6 +162,20 @@ class AppStore {
 
   async init(): Promise<void> {
     this.applyStoredTheme();
+    this.applyStoredPhoto();
+    if (import.meta.env.DEV) {
+      const mock = await mockModule();
+      if (mock.mockRequested()) {
+        enableMockMode();
+        const cfg = mock.mockBootConfig();
+        this.theme = cfg.theme;
+        this.applyTheme();
+        this.showPhoto = cfg.showPhoto;
+        this.applyPhotoVisibility();
+        this.screen = cfg.screen;
+        this.chatOpen = cfg.chatOpen;
+      }
+    }
     if (!this.#bound) {
       this.#bound = true;
       try {
@@ -163,7 +197,13 @@ class AppStore {
     this.booted = true;
     if (this.accountId) {
       await assistant.init();
-      void this.syncNow();
+      if (isMockMode()) {
+        const mock = await mockModule();
+        const cfg = mock.mockBootConfig();
+        if (cfg.conv) await assistant.openConversation(cfg.conv);
+      } else {
+        void this.syncNow();
+      }
     } else {
       void this.loadSavedAccounts();
     }
@@ -205,6 +245,33 @@ class AppStore {
     this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
   }
 
+  // ------------------------------------------------------- profile photo
+
+  applyStoredPhoto(): void {
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(PHOTO_KEY);
+    } catch {
+      saved = null;
+    }
+    this.showPhoto = saved !== '0';
+    this.applyPhotoVisibility();
+  }
+
+  applyPhotoVisibility(): void {
+    document.documentElement.dataset.photo = this.showPhoto ? 'on' : 'off';
+  }
+
+  setShowPhoto(show: boolean): void {
+    this.showPhoto = show;
+    try {
+      localStorage.setItem(PHOTO_KEY, show ? '1' : '0');
+    } catch {
+      /* storage may be unavailable */
+    }
+    this.applyPhotoVisibility();
+  }
+
   // ---------------------------------------------------------------- toasts
 
   toast(kind: Toast['kind'], message: string, timeout = 4500): void {
@@ -222,10 +289,43 @@ class AppStore {
   // ------------------------------------------------------------ navigation
 
   go(screen: Screen): void {
-    this.screen = screen;
-    if (screen === 'chat' && this.hasAccount) {
-      void assistant.refreshConversations();
+    if (screen === 'chat') {
+      this.expandChat();
+      return;
     }
+    this.screen = screen;
+  }
+
+  // ------------------------------------------------------ assistant widget
+
+  toggleChat(): void {
+    if (this.chatOpen) this.closeChat();
+    else this.openChat();
+  }
+
+  openChat(): void {
+    if (!this.hasAccount) return;
+    this.chatOpen = true;
+    void assistant.refreshConversations();
+  }
+
+  closeChat(): void {
+    this.chatOpen = false;
+  }
+
+  /** Open the full-screen assistant (from the floating widget). */
+  expandChat(): void {
+    if (this.screen !== 'chat') this.chatReturnScreen = this.screen;
+    this.chatOpen = false;
+    this.screen = 'chat';
+    void assistant.refreshConversations();
+  }
+
+  /** Return from the full-screen assistant to the previous screen and reopen the widget. */
+  collapseChat(): void {
+    this.screen = this.chatReturnScreen === 'chat' ? 'dashboard' : this.chatReturnScreen;
+    this.chatOpen = true;
+    void assistant.refreshConversations();
   }
 
   handleNavigate(ev: NavigateEvent): void {
@@ -233,6 +333,10 @@ class AppStore {
     if (!NAV_SCREENS.has(screen)) return;
     const params = ev.params ?? {};
     const nonce = Date.now();
+    if (screen === 'chat') {
+      this.openChat();
+      return;
+    }
     if (screen === 'courses') {
       const key = typeof params.course === 'string' ? params.course : '';
       const tabRaw = typeof params.tab === 'string' ? params.tab : '';
@@ -360,42 +464,76 @@ class AppStore {
     }
   }
 
-  async login(studentId: string, password: string): Promise<boolean> {
-    if (this.loginRunning) return false;
+  #beginLogin(): void {
     this.loginRunning = true;
     this.loginError = null;
     this.live = {};
     this.syncRunning = true;
     this.syncError = null;
     this.syncErrorCode = null;
+  }
+
+  async #completeLogin(res: LoginResult): Promise<void> {
+    this.accountId = res.report.accountId;
+    this.cached = res.cached;
+    this.screen = 'dashboard';
+    this.chatOpen = false;
+    this.syncRunning = false;
+    this.loginRunning = false;
+    if (res.report.error) {
+      this.syncError = res.report.error.message;
+      this.syncErrorCode = res.report.error.code;
+      this.toast('error', res.report.error.message, 6000);
+    } else {
+      const failed = res.report.results.filter((r) => r.outcome.kind === 'failed').length;
+      if (failed > 0) {
+        this.toast('success', 'تم تسجيل الدخول وجلب البيانات.');
+        this.toast('info', `تعذّر جلب ${failed} من الأقسام؛ يمكنك تحديثها لاحقاً.`, 5500);
+      } else {
+        this.toast('success', `أهلاً ${this.studentName || ''} — تم جلب بياناتك بنجاح.`.trim());
+      }
+    }
+    await assistant.init();
+  }
+
+  #loginFailed(e: unknown, saved: boolean): void {
+    const err = toApiError(e);
+    if (err.code === 'invalid_credentials') {
+      this.loginError = saved
+        ? 'تعذّر تسجيل الدخول بهذا الحساب. قد تكون كلمة المرور المحفوظة تغيّرت — احذف الحساب من القائمة ثم سجّل الدخول من جديد.'
+        : 'رقم القيد أو كلمة المرور غير صحيحة. تأكد من البيانات وحاول مرة أخرى.';
+    } else {
+      this.loginError = err.message;
+    }
+  }
+
+  async login(studentId: string, password: string): Promise<boolean> {
+    if (this.loginRunning) return false;
+    this.#beginLogin();
     try {
       const res = await api.login(studentId.trim(), password);
-      this.accountId = res.report.accountId;
-      this.cached = res.cached;
-      this.screen = 'dashboard';
-      this.syncRunning = false;
-      this.loginRunning = false;
-      if (res.report.error) {
-        this.syncError = res.report.error.message;
-        this.syncErrorCode = res.report.error.code;
-        this.toast('error', res.report.error.message, 6000);
-      } else {
-        const failed = res.report.results.filter((r) => r.outcome.kind === 'failed').length;
-        if (failed > 0) {
-          this.toast('success', 'تم تسجيل الدخول وجلب البيانات.');
-          this.toast('info', `تعذّر جلب ${failed} من الأقسام؛ يمكنك تحديثها لاحقاً.`, 5500);
-        } else {
-          this.toast('success', `أهلاً ${this.studentName || ''} — تم جلب بياناتك بنجاح.`.trim());
-        }
-      }
-      await assistant.init();
+      await this.#completeLogin(res);
       return true;
     } catch (e) {
-      const err = toApiError(e);
-      this.loginError =
-        err.code === 'invalid_credentials'
-          ? 'رقم القيد أو كلمة المرور غير صحيحة. تأكد من البيانات وحاول مرة أخرى.'
-          : err.message;
+      this.#loginFailed(e, false);
+      return false;
+    } finally {
+      this.loginRunning = false;
+      this.syncRunning = false;
+      this.live = {};
+    }
+  }
+
+  /** One-click login to an account saved on this device. */
+  async loginSaved(accountId: string): Promise<boolean> {
+    if (this.loginRunning) return false;
+    this.#beginLogin();
+    try {
+      const res = await api.loginSaved(accountId);
+      await this.#completeLogin(res);
+      return true;
+    } catch (e) {
+      this.#loginFailed(e, true);
       return false;
     } finally {
       this.loginRunning = false;
@@ -415,6 +553,8 @@ class AppStore {
     this.courseFocus = null;
     this.timetableFocus = null;
     this.screen = 'dashboard';
+    this.chatOpen = false;
+    this.chatReturnScreen = 'dashboard';
     assistant.reset();
   }
 

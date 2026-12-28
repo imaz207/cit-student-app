@@ -9,6 +9,8 @@
     fmtText,
     formatDateTime,
     initials,
+    modelDisplayName,
+    normalizeAr,
   } from '../format';
   import {
     SECTION_KEYS,
@@ -81,18 +83,32 @@
   let testState = $state<TestState | null>(null);
   let modelMessage = $state<Note | null>(null);
 
+  let modelPickerOpen = $state(false);
+  let modelQuery = $state('');
+  let manualModel = $state(false);
+  let modelSearchInput = $state<HTMLInputElement | null>(null);
+
   let keyCheckProvider = '';
 
   const dirty = $derived(JSON.stringify(draft) !== baseline);
   const currentPreset = $derived<ProviderPreset | null>(
     assistant.presets.find((p) => p.id === draft.providerId) ?? null,
   );
+  const isCustomProvider = $derived(currentPreset?.needsBaseUrl === true);
   const keyPlaceholder = $derived(currentPreset?.keyPlaceholder || 'مفتاح API');
-  const basePlaceholder = $derived(currentPreset?.defaultBaseUrl || 'https://example.com/v1');
   const ready = $derived(
     keyExists && draft.baseUrl.trim().length > 0 && draft.model.trim().length > 0,
   );
   const customCount = $derived(draft.customInstructions.length);
+  const modelLabel = $derived(draft.model ? modelDisplayName(draft.model) : '');
+  const showManualModel = $derived(manualModel || draft.models.length === 0);
+  const filteredModels = $derived.by(() => {
+    const q = normalizeAr(modelQuery);
+    if (!q) return draft.models;
+    return draft.models.filter(
+      (id) => normalizeAr(id).includes(q) || normalizeAr(modelDisplayName(id)).includes(q),
+    );
+  });
 
   // --------------------------------------------------------------- account
 
@@ -170,17 +186,24 @@
     if (assistant.savedProviderId === draft.providerId) {
       keyExists = assistant.hasApiKey;
     }
+    modelPickerOpen = false;
+    modelQuery = '';
+    manualModel = false;
   }
 
   // ------------------------------------------------------------ assistant UI
 
-  function selectPreset(p: ProviderPreset): void {
-    if (draft.providerId === p.id) return;
+  function selectProvider(providerId: string): void {
+    const p = assistant.presets.find((x) => x.id === providerId);
+    if (!p || draft.providerId === p.id) return;
     draft.providerId = p.id;
     draft.baseUrl = p.defaultBaseUrl;
     draft.model = p.defaultModel;
     draft.models = [];
     draft.supportsTools = null;
+    manualModel = false;
+    modelPickerOpen = false;
+    modelQuery = '';
     keyInput = '';
     showKey = false;
     keyMessage = null;
@@ -188,6 +211,34 @@
     testState = null;
     modelMessage = null;
   }
+
+  function chooseModel(id: string): void {
+    draft.model = id;
+    modelPickerOpen = false;
+    modelQuery = '';
+    manualModel = false;
+  }
+
+  function toggleModelPicker(): void {
+    modelPickerOpen = !modelPickerOpen;
+    if (modelPickerOpen) modelQuery = '';
+  }
+
+  function onWindowClick(e: MouseEvent): void {
+    if (!modelPickerOpen) return;
+    const el = e.target as HTMLElement | null;
+    if (!el || !el.closest('.model-picker')) modelPickerOpen = false;
+  }
+
+  function onWindowKeydown(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && modelPickerOpen) modelPickerOpen = false;
+  }
+
+  $effect(() => {
+    if (modelPickerOpen && modelSearchInput) {
+      modelSearchInput.focus();
+    }
+  });
 
   function discardChanges(): void {
     draft = cloneSettings(assistant.settings);
@@ -198,6 +249,9 @@
     confirmDeleteKey = false;
     testState = null;
     modelMessage = null;
+    manualModel = false;
+    modelPickerOpen = false;
+    modelQuery = '';
   }
 
   async function saveSettings(): Promise<void> {
@@ -362,6 +416,8 @@
   }
 </script>
 
+<svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
+
 <div class="page settings-page">
   <!-- ================================================================ account -->
   <section class="card">
@@ -383,7 +439,7 @@
     </div>
 
     <div class="profile-strip">
-      {#if app.cached?.photoDataUrl}
+      {#if app.cached?.photoDataUrl && app.showPhoto}
         <img class="avatar" src={app.cached.photoDataUrl} alt="" />
       {:else}
         <div class="avatar avatar-fallback">{initials(app.studentName || 'طالب')}</div>
@@ -557,6 +613,24 @@
         </span>
       </button>
     </div>
+
+    <div class="pref-list">
+      <label class="switch switch-row">
+        <input
+          type="checkbox"
+          checked={app.showPhoto}
+          onchange={(e) => app.setShowPhoto((e.target as HTMLInputElement).checked)}
+        />
+        <span class="switch-track"><span class="switch-thumb"></span></span>
+        <span class="switch-text">
+          <span class="switch-title">إظهار الصورة الشخصية</span>
+          <span class="switch-desc">
+            عند الإخفاء تُستبدل صورتك بالأحرف الأولى من اسمك. يُحفظ اختيارك لهذا الجهاز ويُطبَّق في
+            كل مرة.
+          </span>
+        </span>
+      </label>
+    </div>
   </section>
 
   <!-- =============================================================== assistant -->
@@ -606,93 +680,178 @@
       </p>
 
       <div class="sub-head"><Icon name="globe" size={15} /> المزوّد</div>
-      <div class="preset-grid" role="radiogroup" aria-label="مزوّد الخدمة">
-        {#each assistant.presets as p (p.id)}
-          {let active = $derived(draft.providerId === p.id)}
-          <button
-            type="button"
-            class={{ preset: true, active }}
-            role="radio"
-            aria-checked={active}
-            onclick={() => selectPreset(p)}
-          >
-            <span class="preset-radio" aria-hidden="true">{#if active}<span></span>{/if}</span>
-            <span class="preset-body">
-              <span class="preset-name">{p.labelAr}</span>
-              <span class="preset-desc">{p.descriptionAr}</span>
-            </span>
-          </button>
-        {/each}
-      </div>
-      {#if currentPreset?.needsBaseUrl}
-        <p class="hint preset-hint">
-          <Icon name="info" size={14} />
-          هذا المزوّد يتطلب إدخال عنوان الخدمة (Base URL) يدوياً من لوحة المزوّد.
-        </p>
-      {/if}
-
       <div class="fields">
         <div class="field">
-          <label class="label" for="ai-base-url">عنوان الخدمة (Base URL)</label>
-          <input
-            id="ai-base-url"
-            class="input input-ltr"
-            type="url"
-            placeholder={basePlaceholder}
-            bind:value={draft.baseUrl}
-            autocomplete="off"
-            spellcheck="false"
-          />
-          <p class="hint">
-            عنوان متوافق مع OpenAI، مثل <span class="ltr">https://api.example.com/v1</span> — يجب
-            أن يبدأ بـ <span class="ltr">https://</span> (يُسمح بـ <span class="ltr">http://</span> للمضيف
-            المحلي فقط).
-          </p>
+          <label class="label" for="ai-provider">المزوّد</label>
+          <div class="provider-row">
+            <div class="select-wrap">
+              <select
+                id="ai-provider"
+                class="select provider-select"
+                value={draft.providerId}
+                onchange={(e) => selectProvider((e.target as HTMLSelectElement).value)}
+              >
+                {#each assistant.presets as p (p.id)}
+                  <option value={p.id}>{p.labelAr}</option>
+                {/each}
+              </select>
+              <span class="select-chevron" aria-hidden="true">
+                <Icon name="chevron-down" size={16} />
+              </span>
+            </div>
+            {#if currentPreset && !isCustomProvider}
+              <span class="provider-url ltr" title="عنوان الخدمة">{currentPreset.defaultBaseUrl}</span>
+            {/if}
+          </div>
+          {#if currentPreset}
+            <p class="hint provider-desc">{currentPreset.descriptionAr}</p>
+          {/if}
         </div>
 
+        {#if isCustomProvider}
+          <div class="field">
+            <label class="label" for="ai-base-url">عنوان الخدمة (Base URL)</label>
+            <input
+              id="ai-base-url"
+              class="input input-ltr"
+              type="url"
+              placeholder="https://example.com/v1"
+              bind:value={draft.baseUrl}
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <p class="hint">
+              عنوان متوافق مع OpenAI، مثل <span class="ltr">https://api.example.com/v1</span> — يجب
+              أن يبدأ بـ <span class="ltr">https://</span> (يُسمح بـ <span class="ltr">http://</span> للمضيف
+              المحلي فقط).
+            </p>
+          </div>
+        {/if}
+
         <div class="field">
-          <label class="label" for="ai-model">الموديل</label>
-          <div class="row-input">
+          <div class="label-row">
+            <label class="label" for="ai-model">الموديل</label>
+            <div class="model-head-actions">
+              {#if draft.models.length > 0}
+                <button
+                  type="button"
+                  class="link-btn"
+                  onclick={() => {
+                    manualModel = !manualModel;
+                    modelPickerOpen = false;
+                  }}
+                >
+                  {manualModel ? 'اختيار من القائمة' : 'إدخال يدوي'}
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                onclick={fetchModels}
+                disabled={listing || testing || savingKey}
+              >
+                {#if listing}
+                  <span class="spinner spinner-sm"></span>
+                  جارٍ الجلب…
+                {:else}
+                  <Icon name="refresh" size={14} /> جلب الموديلات
+                {/if}
+              </button>
+            </div>
+          </div>
+
+          {#if showManualModel}
             <input
               id="ai-model"
               class="input input-ltr"
               type="text"
-              list="ai-model-list"
-              placeholder="اسم الموديل"
+              placeholder="معرّف الموديل، مثال: deepseek-v4.1-flash:free"
               bind:value={draft.model}
               autocomplete="off"
               spellcheck="false"
             />
-            <button
-              type="button"
-              class="btn btn-outline"
-              onclick={fetchModels}
-              disabled={listing || testing || savingKey}
-            >
-              {#if listing}
-                <span class="spinner spinner-sm"></span>
-                جارٍ الجلب…
+            <p class="hint">
+              {#if draft.models.length === 0}
+                اضغط «جلب الموديلات» لعرض أسماء الموديلات المتاحة واختيار واحد منها، أو اكتب المعرّف يدوياً.
               {:else}
-                <Icon name="refresh" size={15} /> جلب الموديلات
+                اكتب معرّف الموديل كما يظهر في لوحة المزوّد.
               {/if}
-            </button>
-          </div>
-          <datalist id="ai-model-list">
-            {#each draft.models as m (m)}
-              <option value={m}></option>
-            {/each}
-          </datalist>
+            </p>
+          {:else}
+            <div class="model-picker">
+              <button
+                type="button"
+                class={{ 'model-trigger': true, open: modelPickerOpen }}
+                onclick={toggleModelPicker}
+                aria-haspopup="listbox"
+                aria-expanded={modelPickerOpen}
+              >
+                {#if draft.model}
+                  <span class="model-trigger-text">
+                    <span class="model-trigger-name">{modelLabel}</span>
+                    <span class="model-trigger-id ltr">{draft.model}</span>
+                  </span>
+                {:else}
+                  <span class="model-trigger-placeholder">اختر الموديل من القائمة…</span>
+                {/if}
+                <span
+                  class={{ 'model-trigger-chevron': true, open: modelPickerOpen }}
+                  aria-hidden="true"
+                >
+                  <Icon name="chevron-down" size={16} />
+                </span>
+              </button>
+
+              {#if modelPickerOpen}
+                <div class="model-panel" role="listbox" aria-label="قائمة الموديلات">
+                  <div class="model-search">
+                    <span class="search-ic"><Icon name="search" size={15} /></span>
+                    <input
+                      class="input input-sm with-search"
+                      type="text"
+                      placeholder="ابحث بالاسم أو المعرّف…"
+                      bind:value={modelQuery}
+                      bind:this={modelSearchInput}
+                      aria-label="بحث في الموديلات"
+                    />
+                  </div>
+                  <div class="model-list">
+                    {#each filteredModels as id (id)}
+                      {let active = $derived(id === draft.model)}
+                      <button
+                        type="button"
+                        class={{ 'model-opt': true, active }}
+                        role="option"
+                        aria-selected={active}
+                        onclick={() => chooseModel(id)}
+                      >
+                        <span class="model-opt-main">
+                          <span class="model-opt-name">{modelDisplayName(id)}</span>
+                          <span class="model-opt-id ltr">{id}</span>
+                        </span>
+                        {#if active}
+                          <span class="model-opt-check"><Icon name="check" size={15} /></span>
+                        {/if}
+                      </button>
+                    {:else}
+                      <div class="model-empty tiny muted">لا يوجد موديل يطابق بحثك.</div>
+                    {/each}
+                  </div>
+                  <div class="model-panel-foot tiny faint">
+                    {filteredModels.length} من {draft.models.length} موديل متاح
+                  </div>
+                </div>
+              {/if}
+            </div>
+          {/if}
+
           {#if modelMessage}
             <div class={{ 'inline-note': true, 'is-ok': modelMessage.ok, 'is-error': !modelMessage.ok }}>
               <Icon name={modelMessage.ok ? 'check' : 'alert'} size={14} />
               <span>{modelMessage.text}</span>
             </div>
-          {:else if draft.models.length > 0}
-            <p class="hint">
-              {draft.models.length} موديل متاح من المزوّد — اكتب للبحث أو اختر من القائمة.
-            </p>
-          {:else}
-            <p class="hint">اكتب اسم الموديل يدوياً، أو اضغط «جلب الموديلات» لاختياره من قائمة المزوّد.</p>
+          {:else if !showManualModel && draft.models.length > 0 && !draft.model}
+            <p class="hint">اختر موديلاً من القائمة — تظهر الأسماء المعروضة ليسهل عليك الاختيار.</p>
           {/if}
         </div>
 
@@ -1188,6 +1347,12 @@
     font-size: 12px;
     color: var(--text-faint);
   }
+  .pref-list {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px dashed var(--border);
+    max-width: 640px;
+  }
 
   /* ------------------------------------------------------------- assistant */
   .lead {
@@ -1195,88 +1360,234 @@
     line-height: 1.9;
     margin-top: -4px;
   }
-  .preset-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-    gap: 10px;
-    margin-top: 10px;
-  }
-  .preset {
+  .provider-row {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 10px;
-    padding: 12px 13px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
+    flex-wrap: wrap;
+  }
+  .select-wrap {
+    position: relative;
+    flex: 1 1 240px;
+    min-width: 0;
+  }
+  .provider-select {
+    appearance: none;
+    height: 42px;
+    padding-inline-end: 38px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .select-chevron {
+    position: absolute;
+    inset-inline-end: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    color: var(--text-faint);
+    pointer-events: none;
+  }
+  .provider-url {
+    flex: 0 1 auto;
+    max-width: 100%;
+    padding: 5px 10px;
+    border-radius: 9px;
     background: var(--bg-soft);
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .provider-desc {
+    margin-top: 2px;
+  }
+
+  .model-head-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .link-btn {
+    border: none;
+    background: transparent;
+    padding: 2px 4px;
+    border-radius: 6px;
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .link-btn:hover {
+    background: var(--accent-soft);
+  }
+
+  .model-picker {
+    position: relative;
+  }
+  .model-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 46px;
+    padding: 7px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--bg-elevated);
     color: var(--text);
     text-align: start;
+    cursor: pointer;
     transition:
       border-color 0.15s ease,
-      background-color 0.15s ease,
       box-shadow 0.15s ease;
   }
-  .preset:hover {
-    border-color: var(--border-strong);
+  .model-trigger:hover {
+    border-color: var(--text-faint);
   }
-  .preset.active {
+  .model-trigger.open,
+  .model-trigger:focus-visible {
+    outline: none;
     border-color: var(--accent);
-    background: var(--accent-soft);
     box-shadow: 0 0 0 3px var(--accent-ring);
   }
-  .preset-radio {
-    flex: none;
-    width: 18px;
-    height: 18px;
-    margin-top: 2px;
-    border-radius: 50%;
-    border: 2px solid var(--border-strong);
-    display: grid;
-    place-items: center;
-    background: var(--bg-elevated);
-  }
-  .preset.active .preset-radio {
-    border-color: var(--accent);
-  }
-  .preset-radio span {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--accent);
-  }
-  .preset-body {
+  .model-trigger-text {
     display: flex;
     flex-direction: column;
-    gap: 3px;
     min-width: 0;
-    line-height: 1.55;
+    line-height: 1.45;
   }
-  .preset-name {
-    font-size: 13.5px;
+  .model-trigger-name {
+    font-size: 14px;
     font-weight: 700;
     color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .preset-desc {
-    font-size: 12px;
-    color: var(--text-muted);
+  .model-trigger-id {
+    font-size: 11px;
+    color: var(--text-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .preset-hint {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    margin-top: 8px;
+  .model-trigger-placeholder {
+    font-size: 14px;
+    color: var(--text-faint);
   }
-  .preset-hint :global(.icon) {
+  .model-trigger-chevron {
     flex: none;
-    margin-top: 2px;
+    display: inline-flex;
+    color: var(--text-faint);
+    transition: transform 0.15s ease;
+  }
+  .model-trigger-chevron.open {
+    transform: rotate(180deg);
+  }
+  .model-panel {
+    position: absolute;
+    z-index: 40;
+    top: calc(100% + 6px);
+    inset-inline: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: 13px;
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+  }
+  .model-search {
+    position: relative;
+    padding: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .search-ic {
+    position: absolute;
+    inset-inline-start: 18px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    color: var(--text-faint);
+    pointer-events: none;
+  }
+  .with-search {
+    padding-inline-start: 32px;
+  }
+  .model-list {
+    max-height: 248px;
+    overflow-y: auto;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .model-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 9px;
+    border: none;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text);
+    text-align: start;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+  .model-opt:hover {
+    background: var(--bg-soft);
+  }
+  .model-opt.active {
+    background: var(--accent-soft);
+  }
+  .model-opt-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.45;
+  }
+  .model-opt-name {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .model-opt-id {
+    font-size: 11px;
+    color: var(--text-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .model-opt-check {
+    flex: none;
+    display: inline-flex;
     color: var(--accent);
+  }
+  .model-empty {
+    padding: 16px 8px;
+    text-align: center;
+  }
+  .model-panel-foot {
+    padding: 6px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-soft);
   }
 
   .fields {
     display: flex;
     flex-direction: column;
     gap: 16px;
-    margin-top: 16px;
+    margin-top: 12px;
   }
   .label-row {
     display: flex;
@@ -1284,19 +1595,6 @@
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
-  }
-  .row-input {
-    display: flex;
-    align-items: stretch;
-    gap: 8px;
-  }
-  .row-input .input {
-    flex: 1;
-    min-width: 0;
-  }
-  .row-input .btn {
-    flex: none;
-    height: 42px;
   }
   .key-row {
     display: flex;
@@ -1564,12 +1862,6 @@
   @media (max-width: 760px) {
     .profile-sync {
       text-align: start;
-      width: 100%;
-    }
-    .row-input {
-      flex-direction: column;
-    }
-    .row-input .btn {
       width: 100%;
     }
   }

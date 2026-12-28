@@ -44,7 +44,8 @@
     return palette[h % palette.length];
   }
 
-  function gridRow(cell: TimetableCell): string {
+  /** CSS grid-column value for a cell: time slots run along the top row. */
+  function gridColumn(cell: TimetableCell): string {
     const total = data?.slots.length ?? 0;
     if (total === 0) return '2 / span 1';
     const start = Math.max(0, Math.min(cell.startSlot, total - 1));
@@ -90,25 +91,16 @@
       <div class="tt-scroll">
         <div
           class="tt-grid"
-          style="grid-template-columns: 92px repeat({data.days.length}, minmax(148px, 1fr)); grid-template-rows: 42px repeat({data.slots.length}, minmax(74px, auto));"
+          style="grid-template-columns: 98px repeat({data.slots.length}, minmax(62px, 1fr)); grid-template-rows: 50px repeat({data.days.length}, minmax(80px, auto));"
         >
-          <div class="tt-corner" style="grid-column: 1; grid-row: 1;">الوقت</div>
-
-          {#each data.days as d, di (d.day + di)}
-            <div
-              class={{ 'tt-day': true, 'is-today': isToday(d.day), 'is-focus': isFocus(d.day) }}
-              style="grid-column: {di + 2}; grid-row: 1;"
-            >
-              <span>{fmtText(d.day)}</span>
-              {#if isToday(d.day)}
-                <span class="tt-today-tag">اليوم</span>
-              {/if}
-            </div>
-          {/each}
+          <div class="tt-corner" style="grid-column: 1; grid-row: 1;">
+            <span>اليوم</span>
+            <span class="tt-corner-sub">الوقت</span>
+          </div>
 
           {#each data.slots as slot, si (si)}
             {let parts = $derived(splitSlot(slot))}
-            <div class="tt-slot" style="grid-column: 1; grid-row: {si + 2};">
+            <div class="tt-slot" style="grid-column: {si + 2}; grid-row: 1;">
               <span class="tt-slot-start">{parts[0]}</span>
               {#if parts[1]}
                 <span class="tt-slot-end">{parts[1]}</span>
@@ -117,11 +109,21 @@
           {/each}
 
           {#each data.days as d, di (d.day + di)}
+            <div
+              class={{ 'tt-day': true, 'is-today': isToday(d.day), 'is-focus': isFocus(d.day) }}
+              style="grid-column: 1; grid-row: {di + 2};"
+            >
+              <span>{fmtText(d.day)}</span>
+              {#if isToday(d.day)}
+                <span class="tt-today-tag">اليوم</span>
+              {/if}
+            </div>
+
             {#each d.cells as cell, ci (cell.startSlot + '-' + ci)}
               {#if cell.entries.length > 0}
                 <div
                   class={{ 'tt-cell': true, 'is-today': isToday(d.day), 'is-focus': isFocus(d.day) }}
-                  style="grid-column: {di + 2}; grid-row: {gridRow(cell)};"
+                  style="grid-column: {gridColumn(cell)}; grid-row: {di + 2};"
                 >
                   {#each cell.entries as entry, ei (ei)}
                     <div class="tt-entry" style="--course: {cellColor(entry.course)};">
@@ -176,28 +178,40 @@
   .tt-grid {
     display: grid;
     gap: 6px;
-    min-width: 720px;
+    min-width: 860px;
   }
   .tt-corner {
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: 0;
     background: var(--bg-soft);
     border-radius: 10px;
     font-size: 12px;
     font-weight: 700;
-    color: var(--text-muted);
+    line-height: 1.4;
+    color: var(--text);
+  }
+  .tt-corner-sub {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-faint);
   }
   .tt-day {
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 3px;
+    padding: 6px 4px;
     background: var(--bg-soft);
     border-radius: 10px;
     font-size: 13.5px;
     font-weight: 700;
+    line-height: 1.35;
     color: var(--text);
+    text-align: center;
   }
   .tt-day.is-today {
     background: var(--accent-soft);
@@ -225,7 +239,8 @@
     padding: 4px 2px;
     background: var(--bg-soft);
     border-radius: 10px;
-    line-height: 1.45;
+    line-height: 1.35;
+    text-align: center;
   }
   .tt-slot-start {
     direction: ltr;
@@ -260,8 +275,8 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 4px;
-    padding: 7px 9px;
+    gap: 3px;
+    padding: 6px 8px;
     background: var(--bg-elevated);
     border-inline-start: 3px solid var(--course, var(--accent));
     border-radius: 9px;
@@ -269,7 +284,7 @@
     min-width: 0;
   }
   .tt-entry-course {
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 700;
     line-height: 1.5;
     color: var(--text);

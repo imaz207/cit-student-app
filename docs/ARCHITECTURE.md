@@ -91,7 +91,7 @@
 
 ### الأوامر
 
-- **الحساب**: `bootstrap` (يعيد `accountId` + `cached` دون شبكة)، `get_cached`، `login(studentId, password)` (يستخدم قفل المزامنة ويبث `sync-event`)، `sync_now`، `logout`، `list_accounts`، `forget_account(accountId)`.
+- **الحساب**: `bootstrap` (يعيد `accountId` + `cached` دون شبكة)، `get_cached`، `login(studentId, password)` (يستخدم قفل المزامنة ويبث `sync-event`)، `login_saved(accountId)` (دخول بضغطة واحدة لحساب محفوظ عبر كلمة المرور في مخزن النظام؛ يتحقق من صيغة `acc_` + 16 hex)، `sync_now`، `logout`، `list_accounts`، `forget_account(accountId)`.
 - **المساعد**: `assistant_state` → `{ settings, hasApiKey, presets }`، `assistant_save_settings`، `assistant_save_api_key` / `assistant_delete_api_key` / `assistant_has_api_key` (تعيد `bool` فقط)، `assistant_test_connection`، `assistant_list_models`، `assistant_list_conversations`، `assistant_conversation_messages` (مع فحص ملكية الحساب)، `assistant_rename_conversation`، `assistant_delete_conversation`، `assistant_active_turn`، `assistant_send`، `assistant_cancel`.
 - `assistant_send`: يتحقق من عدم وجود دور نشط، ينشئ `turnId` و`CancellationToken`، يشغّل `run_turn` في مهمة خلفية تحوّل أحداث `mpsc` إلى `assistant-event` بصيغة `{ turnId, event }`، ثم يحرّر الدور النشط.
 
@@ -107,19 +107,31 @@
 
 - كلمة المرور ومفتاح API **لا يعودان للواجهة أبداً**؛ الواجهة ترى `hasApiKey: bool` فقط.
 - CSP: `default-src 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost` — لا سكربتات أو أنماط خارجية، ولا اتصال شبكة من الواجهة (كل الشبكة في Rust).
+- `freezePrototype: true` و`dangerousDisableAssetCspModification: false` في `tauri.conf.json`.
 - صلاحية واحدة (`core:default`)؛ لا وصول لنظام الملفات أو الصدفة من الواجهة.
+- تحقق من المدخلات في الأوامر: حدود رقم القيد/كلمة المرور/نص الرسالة، مفتاح API سطر واحد ≤ 4096 بايت، وصيغة `account_id` قبل `login_saved`/`forget_account`.
 - صورة الطالب تُعرض كـ `data:` URL من الذاكرة المحلية فقط.
+
+### التقوية الأمنية (م4)
+
+التفاصيل الكاملة في [SECURITY.md](SECURITY.md). باختصار: حدود أحجام الاستجابات في `cit-core` و`cit-ai`
+(صفحات 4MB، صورة 5MB مع قائمة أنواع مسموحة، JSON 8MB، رسالة خطأ 64KB، سطر SSE 1MB، إجمالي بث 32MB،
+قائمة موديلات ≤ 1000)، تحقق صارم من عناوين Base URL (HTTPS/محلي فقط، بلا `user:pass@` أو استعلام)،
+تنقية الكوكي، حدود الرسائل (8000 حرف) والعناوين (120) والإعدادات (providerId/baseUrl/model/models)،
+تصفير مفاتيح API عند إسقاط `AiClient`، وتنقية/تصفير كلمة المرور في `sign_in_saved`.
 
 ## الواجهة (`ui/` — Svelte 5 + TypeScript)
 
-- `src/lib/api.ts`: أغلفة `invoke`/`listen` مطبوعة الأنواع + `ApiError`.
+- `src/lib/api.ts`: أغلفة `invoke`/`listen` مطبوعة الأنواع + `ApiError` + وضع معاينة تطويري (`?mock=1`).
+- `src/lib/mock.ts`: backend وهمي **للتطوير فقط** (بيانات مجهّلة مولّدة من `cit-cli dump`) يُستبعد بالكامل من بناء الإنتاج؛ يُستخدم لمعاينة أي شاشة عبر `http://localhost:1420/?mock=1&screen=...&theme=...` (حتى بـ Edge بلا واجهة دون إزعاج المستخدم).
 - `src/lib/types.ts`: مرايا TypeScript لكل عقود JSON (camelCase).
-- `src/lib/stores/app.svelte.ts`: الحساب، `CachedData`، المزامنة الحية (`live`, `syncRunning`, `syncError`)، التنقّل، المظهر (`localStorage['cit.theme']`، افتراضياً حسب النظام)، التنبيهات، و`courseFocus`/`timetableFocus` لطلبات أداة `navigate`.
+- `src/lib/stores/app.svelte.ts`: الحساب، `CachedData`، المزامنة الحية (`live`, `syncRunning`, `syncError`)، التنقّل، المظهر (`localStorage['cit.theme']`)، إظهار الصورة (`localStorage['cit.showPhoto']`، يُطبَّق عبر `data-photo`)، النافذة العائمة للمساعد (`chatOpen` + `expandChat`/`collapseChat`)، التنبيهات، `loginSaved`، و`courseFocus`/`timetableFocus` لطلبات أداة `navigate` (`navigate(screen="chat")` يفتح النافذة العائمة).
 - `src/lib/stores/assistant.svelte.ts`: الإعدادات والمحادثات والخط الزمني (`user | assistant | tool | error`)، وتحويل صفوف التخزين إلى خط زمني (`messagesToTimeline`)، ومخفّض أحداث البث (`handleEvent`).
-- `src/App.svelte`: الهيكل (شريط جانبي RTL + شريط علوي + محتوى)؛ عند الإقلاع `bootstrap` ثم مزامنة خلفية إن وُجد حساب.
-- الشاشات: `Login`, `Dashboard`, `Timetable`, `Exams`, `Courses` (قائمة/تفاصيل + تبويبات محاضرات/حضور/أعمال الفصل + تركيز المقرر من المساعد)، `Transcript`, `Plan`, `Contact`, `Result`, `Assistant` (لوحة محادثات + خيط رسائل + بطاقات أدوات + بث + إيقاف)، `Settings` (الحساب، المظهر، المساعد، الخصوصية).
+- `src/lib/format.ts`: تنسيق التواريخ/الأرقام العربية و`modelDisplayName(id)` لعرض أسماء الموديلات بشكل مقروء (مثل `deepseek-v4.1-flash:free` → «DeepSeek V4.1 Flash (مجاني)»).
+- `src/App.svelte`: الهيكل (شريط جانبي RTL + شريط علوي + محتوى + زر/نافذة المساعد العائمة)؛ عند الإقلاع `bootstrap` ثم مزامنة خلفية إن وُجد حساب.
+- الشاشات: `Login` (مع حسابات محفوظة قابلة للضغط للدخول الفوري), `Dashboard`, `Timetable` (الأيام عموداً يميناً والأوقات صفاً علوياً), `Exams`, `Courses` (قائمة/تفاصيل + تبويبات محاضرات/حضور/أعمال الفصل + تركيز المقرر من المساعد)، `Transcript`, `Plan`, `Contact`, `Result`, `Assistant` (يدعم وضعاً كاملاً ووضعاً مدمجاً للنافذة العائمة مع قائمة محادثات منسدلة), `AssistantWidget` (الزر العائم أسفل يسار الشاشة + النافذة الصغيرة), `Settings` (الحساب، المظهر + إظهار الصورة، المساعد بمُحدِّد مزوّد ومُنتقي موديل بالأسماء المعروضة، الخصوصية).
 - الأمان في العرض: `renderMarkdown` يهرّب HTML أولاً ثم يبني Markdown محدوداً (لا روابط قابلة للنقر)، ولا تُستخدم أي موارد خارجية؛ خط Tajawal والأيقونات محلية.
-- كل الشاشات تعمل بوضعين فاتح/داكن (متغيّرات CSS في `app.css`) مع شريط جانبي رمادي داكن وهوية برتقالية.
+- كل الشاشات تعمل بوضعين فاتح/داكن (متغيّرات CSS في `app.css`: `--hero-*` للبطاقات المميزة، `--side-*` للشريط الجانبي، `--login-*`، `--toast-*`)؛ الوضع الفاتح فاتح بالكامل (شريط جانبي فاتح وبطاقات دافئة) والداكن رمادي داكن بهوية برتقالية.
 
 ## تدفق فتح التطبيق
 

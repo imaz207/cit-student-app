@@ -1,6 +1,5 @@
 <script lang="ts">
   import { app, type Screen } from '../stores/app.svelte';
-  import { assistant } from '../stores/assistant.svelte';
   import { initials } from '../format';
   import type { SectionKey } from '../types';
   import Icon from './Icon.svelte';
@@ -67,7 +66,7 @@
     onclick={() => app.go('settings')}
     title="الحساب والإعدادات"
   >
-    {#if app.cached?.photoDataUrl}
+    {#if app.cached?.photoDataUrl && app.showPhoto}
       <img class="avatar" src={app.cached.photoDataUrl} alt="" />
     {:else}
       <span class="avatar avatar-fallback">{initials(app.studentName || 'طالب')}</span>
@@ -96,21 +95,6 @@
         {/if}
       </button>
     {/each}
-
-    <div class="nav-label">المساعد</div>
-    <button
-      type="button"
-      class={{ 'nav-item': true, 'nav-ai': true, active: app.screen === 'chat' }}
-      aria-current={app.screen === 'chat' ? 'page' : undefined}
-      onclick={() => app.go('chat')}
-      title="المساعد الذكي"
-    >
-      <Icon name="sparkles" size={19} />
-      <span class="nav-text">المساعد الذكي</span>
-      {#if assistant.streaming}
-        <span class="nav-dot dot-run" title="جارٍ توليد الرد"></span>
-      {/if}
-    </button>
   </nav>
 
   <div class="side-foot">
@@ -145,10 +129,10 @@
     gap: 12px;
     padding: 18px 12px 12px;
     background:
-      radial-gradient(120% 60% at 50% 0%, rgba(251, 146, 60, 0.16), transparent 60%),
+      radial-gradient(120% 60% at 50% 0%, var(--side-glow), transparent 60%),
       var(--side-bg);
     color: var(--side-text);
-    border-inline-end: 1px solid rgba(0, 0, 0, 0.25);
+    border-inline-end: 1px solid var(--side-border);
     overflow: hidden;
   }
 
@@ -173,7 +157,7 @@
   .brand-name {
     font-size: 16px;
     font-weight: 800;
-    color: #fff;
+    color: var(--side-text);
     letter-spacing: 0;
   }
   .brand-sub {
@@ -200,8 +184,8 @@
       background-color 0.15s ease;
   }
   .student:hover {
-    border-color: rgba(251, 146, 60, 0.45);
-    background: #2f353e;
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: var(--side-bg-soft-hover);
   }
   .avatar {
     width: 38px;
@@ -228,7 +212,7 @@
   .student-name {
     font-size: 13px;
     font-weight: 700;
-    color: #fff;
+    color: var(--side-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -255,7 +239,7 @@
     padding: 9px 10px 4px;
     font-size: 10.5px;
     font-weight: 700;
-    color: rgba(154, 163, 174, 0.85);
+    color: var(--side-muted);
     letter-spacing: 0.02em;
   }
   .nav-item {
@@ -269,7 +253,7 @@
     border: none;
     border-radius: 10px;
     background: transparent;
-    color: #c9d0d8;
+    color: var(--side-nav-text);
     font-size: 13.5px;
     font-weight: 500;
     text-align: start;
@@ -279,11 +263,11 @@
   }
   .nav-item:hover {
     background: var(--side-hover);
-    color: #fff;
+    color: var(--side-nav-hover-text);
   }
   .nav-item.active {
-    background: rgba(251, 146, 60, 0.15);
-    color: #fff;
+    background: var(--side-active-bg);
+    color: var(--side-active-text);
     font-weight: 700;
   }
   .nav-item.active::before {
@@ -294,10 +278,10 @@
     bottom: 9px;
     width: 3px;
     border-radius: 3px;
-    background: #fb923c;
+    background: var(--side-accent);
   }
   .nav-item.active :global(.icon) {
-    color: #fb923c;
+    color: var(--side-accent);
   }
   .nav-text {
     flex: 1;
@@ -305,24 +289,6 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .nav-ai {
-    margin-top: 2px;
-    background: linear-gradient(90deg, rgba(251, 146, 60, 0.16), rgba(251, 146, 60, 0.05));
-    border: 1px solid rgba(251, 146, 60, 0.24);
-    color: #ffe1cb;
-    font-weight: 700;
-  }
-  .nav-ai:hover {
-    background: rgba(251, 146, 60, 0.2);
-    color: #fff;
-  }
-  .nav-ai.active {
-    background: linear-gradient(90deg, rgba(251, 146, 60, 0.32), rgba(251, 146, 60, 0.12));
-    border-color: rgba(251, 146, 60, 0.5);
-  }
-  .nav-ai :global(.icon) {
-    color: #fb923c;
   }
   .nav-dot {
     flex: none;
@@ -372,10 +338,10 @@
   }
   .foot-btn:hover {
     background: var(--side-hover);
-    color: #fff;
+    color: var(--side-nav-hover-text);
   }
   .foot-btn.active {
-    color: #fff;
+    color: var(--side-nav-hover-text);
     background: var(--side-hover);
   }
   .foot-icon {
@@ -432,9 +398,6 @@
       margin: 0;
       width: 6px;
       height: 6px;
-    }
-    .nav-ai {
-      margin-top: 8px;
     }
     .side-foot {
       flex-direction: column;

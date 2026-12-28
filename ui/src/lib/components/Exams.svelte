@@ -235,11 +235,10 @@
     padding: 22px 26px;
     border-radius: 20px;
     overflow: hidden;
-    color: #fff;
-    background:
-      radial-gradient(90% 150% at 0% 0%, rgba(251, 146, 60, 0.36), transparent 58%),
-      linear-gradient(135deg, #262b33 0%, #1c1f25 60%, #23272e 100%);
-    box-shadow: var(--shadow-md);
+    color: var(--hero-text);
+    background: var(--hero-bg);
+    border: 1px solid var(--hero-border);
+    box-shadow: var(--hero-shadow);
   }
   .next-info {
     min-width: 0;
@@ -250,7 +249,7 @@
     gap: 6px;
     font-size: 12.5px;
     font-weight: 700;
-    color: #fdba74;
+    color: var(--hero-accent);
   }
   .next-course {
     margin-top: 6px;
@@ -258,6 +257,7 @@
     font-weight: 800;
     line-height: 1.45;
     overflow-wrap: anywhere;
+    color: var(--hero-text);
   }
   .next-sub {
     display: flex;
@@ -266,12 +266,14 @@
     gap: 8px;
     margin-top: 8px;
     font-size: 13.5px;
-    color: #c9d0d8;
+    color: var(--hero-muted);
   }
   .next-code {
     padding: 1px 9px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--hero-chip-bg);
+    border: 1px solid var(--hero-chip-border);
+    color: var(--hero-chip-text);
     font-size: 12px;
     font-weight: 600;
     direction: ltr;
@@ -284,8 +286,8 @@
     gap: 6px;
     padding: 14px 20px;
     border-radius: 16px;
-    background: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--hero-panel-bg);
+    border: 1px solid var(--hero-panel-border);
   }
   .next-date {
     display: flex;
@@ -296,27 +298,30 @@
     font-size: 40px;
     font-weight: 800;
     line-height: 1;
-    color: #fdba74;
+    color: var(--hero-accent);
     font-variant-numeric: tabular-nums;
   }
   .next-month {
     font-size: 14px;
     font-weight: 700;
+    color: var(--hero-text);
   }
   .next-weekday {
     font-size: 12.5px;
-    color: #c9d0d8;
+    color: var(--hero-muted);
   }
   .next-count {
     padding: 2px 12px;
     border-radius: 999px;
-    background: rgba(251, 146, 60, 0.2);
-    color: #ffd7bd;
+    background: var(--hero-chip-bg);
+    border: 1px solid var(--hero-chip-border);
+    color: var(--hero-accent);
     font-size: 12.5px;
     font-weight: 700;
   }
   .next-count.is-soon {
-    background: #dd560d;
+    background: var(--btn-accent);
+    border-color: transparent;
     color: #fff;
   }
 

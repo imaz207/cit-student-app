@@ -14,6 +14,7 @@
   import Contact from './lib/components/Contact.svelte';
   import ResultPage from './lib/components/Result.svelte';
   import Assistant from './lib/components/Assistant.svelte';
+  import AssistantWidget from './lib/components/AssistantWidget.svelte';
   import Settings from './lib/components/Settings.svelte';
 
   let contentEl = $state<HTMLElement | null>(null);
@@ -69,6 +70,7 @@
         {/if}
       </main>
     </div>
+    <AssistantWidget />
   </div>
 {/if}
 
@@ -83,9 +85,9 @@
     justify-content: center;
     gap: 6px;
     background:
-      radial-gradient(60% 55% at 50% 30%, rgba(251, 146, 60, 0.18), transparent 70%),
-      #1c1f25;
-    color: #eef0f3;
+      radial-gradient(60% 55% at 50% 30%, var(--login-glow-1), transparent 70%),
+      var(--bg);
+    color: var(--text);
   }
   .splash-logo {
     width: 84px;
@@ -97,18 +99,19 @@
   .splash-title {
     font-size: 24px;
     font-weight: 800;
+    color: var(--text);
   }
   .splash-sub {
     font-size: 13px;
-    color: #9aa3ae;
+    color: var(--text-muted);
   }
   .splash-spin {
     margin-top: 22px;
-    color: #fb923c;
+    color: var(--accent);
   }
   .splash-note {
     font-size: 12.5px;
-    color: #9aa3ae;
+    color: var(--text-muted);
     margin-top: 4px;
   }
 

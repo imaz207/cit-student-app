@@ -3,10 +3,13 @@
   import { toApiError } from '../api';
   import { app } from '../stores/app.svelte';
   import { assistant } from '../stores/assistant.svelte';
-  import { formatRelativeShort, TOOL_LABELS } from '../format';
+  import { formatRelativeShort, modelDisplayName, TOOL_LABELS } from '../format';
   import { renderMarkdown } from '../markdown';
   import type { Conversation } from '../types';
   import Icon from './Icon.svelte';
+
+  /** `compact` renders the small floating dock version (no side panel). */
+  let { compact = false }: { compact?: boolean } = $props();
 
   const suggestions = [
     'ما هو جدول محاضراتي اليوم؟',
@@ -26,12 +29,17 @@
   let editTitle = $state('');
   let confirmId = $state<string | null>(null);
   let actionError = $state<string | null>(null);
+  let showHistory = $state(false);
 
   const ready = $derived(assistant.configured);
   const convs = $derived(
     [...assistant.conversations].sort((a, b) => b.updatedAt - a.updatedAt),
   );
   const title = $derived(assistant.currentConversation?.title ?? 'محادثة جديدة');
+  const shownSuggestions = $derived(compact ? suggestions.slice(0, 4) : suggestions);
+  const modelLabel = $derived(
+    assistant.settings.model ? modelDisplayName(assistant.settings.model) : '',
+  );
 
   // A scalar that changes whenever the timeline content changes (including
   // streamed characters) so the auto-scroll effect can react to it.
@@ -119,17 +127,44 @@
     actionError = null;
     editingId = null;
     confirmId = null;
+    showHistory = false;
     scrollToBottom(true);
     textarea?.focus();
   }
 
   function openConv(id: string): void {
     if (assistant.streaming || assistant.loadingMessages) return;
-    if (id === assistant.currentId) return;
+    if (id === assistant.currentId) {
+      showHistory = false;
+      return;
+    }
     editingId = null;
     confirmId = null;
     actionError = null;
+    showHistory = false;
     void assistant.openConversation(id);
+  }
+
+  function toggleHistory(): void {
+    showHistory = !showHistory;
+    confirmId = null;
+  }
+
+  function onWindowClick(e: MouseEvent): void {
+    if (!showHistory) return;
+    const el = e.target as HTMLElement | null;
+    if (!el || !el.closest('.history-pop') && !el.closest('.history-btn')) {
+      showHistory = false;
+    }
+  }
+
+  function onWindowKeydown(e: KeyboardEvent): void {
+    if (e.key !== 'Escape') return;
+    if (showHistory) {
+      showHistory = false;
+    } else if (compact && app.chatOpen) {
+      app.closeChat();
+    }
   }
 
   function focusSelect(node: HTMLInputElement): void {
@@ -182,11 +217,15 @@
   }
 
   function openSettings(): void {
+    if (compact) app.closeChat();
     app.go('settings');
   }
 </script>
 
-<div class="assistant">
+<svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
+
+<div class={{ assistant: true, 'is-compact': compact }}>
+  {#if !compact}
   <aside class="conv-panel" aria-label="المحادثات">
     <div class="cp-head">
       <div class="cp-title"><Icon name="folder" size={16} /> المحادثات</div>
@@ -278,25 +317,137 @@
       {/each}
     </div>
   </aside>
+  {/if}
 
   <section class="chat" aria-label="محادثة المساعد">
     <header class="chat-head">
       <div class="chat-title-wrap">
+        {#if compact}
+          <button
+            type="button"
+            class={{ 'icon-btn': true, 'history-btn': true, active: showHistory }}
+            onclick={toggleHistory}
+            title="المحادثات"
+            aria-label="المحادثات"
+            aria-expanded={showHistory}
+          >
+            <Icon name="history" size={18} />
+          </button>
+        {/if}
         <div class="chat-title">{title}</div>
         {#if assistant.settings.model}
-          <span class="chip chat-model ltr" title="الموديل المستخدم">{assistant.settings.model}</span>
+          <span class="chip chat-model" title={assistant.settings.model}>{modelLabel}</span>
         {/if}
       </div>
-      <button
-        type="button"
-        class="btn btn-ghost btn-sm"
-        onclick={newChat}
-        disabled={assistant.streaming}
-        title="محادثة جديدة"
-      >
-        <Icon name="plus" size={15} /> محادثة جديدة
-      </button>
+      <div class="head-actions">
+        <button
+          type="button"
+          class="icon-btn"
+          onclick={newChat}
+          disabled={assistant.streaming}
+          title="محادثة جديدة"
+          aria-label="محادثة جديدة"
+        >
+          <Icon name="plus" size={17} />
+        </button>
+        {#if compact}
+          <button
+            type="button"
+            class="icon-btn"
+            onclick={() => app.expandChat()}
+            title="فتح في نافذة كاملة"
+            aria-label="تكبير"
+          >
+            <Icon name="expand" size={16} />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            onclick={() => app.closeChat()}
+            title="إغلاق"
+            aria-label="إغلاق"
+          >
+            <Icon name="x" size={17} />
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            onclick={() => app.collapseChat()}
+            title="تصغير إلى النافذة العائمة"
+          >
+            <Icon name="chevron-down" size={16} /> تصغير
+          </button>
+        {/if}
+      </div>
     </header>
+
+    {#if compact && showHistory}
+      <div class="history-pop" role="dialog" aria-label="المحادثات">
+        <div class="history-head">
+          <span class="history-title"><Icon name="history" size={15} /> المحادثات</span>
+          <button
+            type="button"
+            class="btn btn-soft btn-sm"
+            onclick={newChat}
+            disabled={assistant.streaming}
+          >
+            <Icon name="plus" size={14} /> جديدة
+          </button>
+        </div>
+        <div class="history-list">
+          {#if convs.length === 0}
+            <div class="conv-empty small">
+              لا توجد محادثات بعد.<br />ابدأ بسؤال المساعد عن بياناتك.
+            </div>
+          {/if}
+          {#each convs as c (c.id)}
+            {let active = $derived(assistant.currentId === c.id)}
+            <div class={{ 'conv-item': true, active }}>
+              <button
+                type="button"
+                class="conv-main"
+                onclick={() => openConv(c.id)}
+                title={c.title}
+                disabled={assistant.streaming && !active}
+              >
+                <span class="conv-title">{c.title || 'محادثة'}</span>
+                <span class="conv-time">{formatRelativeShort(c.updatedAt)}</span>
+              </button>
+              {#if confirmId === c.id}
+                <div class="conv-confirm">
+                  <button type="button" class="btn btn-danger btn-sm" onclick={() => removeConv(c)}>
+                    حذف
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    onclick={() => (confirmId = null)}
+                    title="إلغاء"
+                    aria-label="إلغاء الحذف"
+                  >
+                    <Icon name="x" size={14} />
+                  </button>
+                </div>
+              {:else}
+                <div class="conv-actions">
+                  <button
+                    type="button"
+                    class="icon-btn danger"
+                    onclick={() => (confirmId = c.id)}
+                    title="حذف المحادثة"
+                    aria-label="حذف المحادثة"
+                    disabled={assistant.streaming && active}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                </div>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
 
     <div class="thread" bind:this={scroller} onscroll={onScroll}>
       {#if !assistant.settingsLoaded && !assistant.loaded}
@@ -315,20 +466,20 @@
                 <li>
                   <span>1</span>
                   <div>
-                    <strong>اختر المزوّد</strong> وأدخل عنوان الخدمة (Base URL) واسم الموديل من
-                    إعدادات المساعد.
+                    <strong>اختر المزوّد</strong> وأدخل مفتاح API الخاص بك — العنوان والموديل
+                    جاهزان لأشهر المزوّدين.
                   </div>
                 </li>
                 <li>
                   <span>2</span>
                   <div>
-                    <strong>ألصق مفتاح API الخاص بك</strong> — يُحفظ في Windows Credential Manager
-                    ولا يُرسل إلا إلى مزوّدك.
+                    <strong>اضغط «اختبار الاتصال»</strong> — يُحفظ المفتاح مشفّراً في Windows
+                    Credential Manager ولا يُرسل إلا إلى مزوّدك.
                   </div>
                 </li>
                 <li>
                   <span>3</span>
-                  <div><strong>اختبر الاتصال واحفظ</strong> ثم عُد إلى هنا وابدأ السؤال.</div>
+                  <div><strong>عُد إلى هنا وابدأ السؤال</strong> عن جدولك وامتحاناتك ومقرراتك.</div>
                 </li>
               </ol>
               <button type="button" class="btn btn-primary" onclick={openSettings}>
@@ -345,7 +496,7 @@
               وتحديث البيانات من المنظومة.
             </p>
             <div class="suggestion-grid">
-              {#each suggestions as s (s)}
+              {#each shownSuggestions as s (s)}
                 <button type="button" class="suggestion" onclick={() => send(s)}>
                   <span>{s}</span>
                   <Icon name="arrow-right" size={15} />
@@ -673,15 +824,81 @@
     opacity: 0.4;
     cursor: not-allowed;
   }
+  .icon-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
 
   /* ---------------------------------------------------------------- chat */
   .chat {
+    position: relative;
     flex: 1;
     min-width: 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
     background: var(--bg);
+  }
+  .head-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .chat-head .icon-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    color: var(--text-muted);
+  }
+  .chat-head .icon-btn:hover:not(:disabled) {
+    background: var(--bg-soft);
+    color: var(--text);
+  }
+  .history-pop {
+    position: absolute;
+    z-index: 30;
+    top: 54px;
+    inset-inline-start: 8px;
+    inset-inline-end: 8px;
+    max-height: min(340px, 66%);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+    animation: fade-in 0.15s ease;
+  }
+  .history-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .history-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .history-title :global(.icon) {
+    color: var(--accent);
+  }
+  .history-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 6px 8px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
   }
   .chat-head {
     flex: none;
@@ -1193,11 +1410,134 @@
     }
   }
 
+  /* ------------------------------------------------------------ compact dock */
+  .is-compact .chat-head {
+    min-height: 48px;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .is-compact .chat-title {
+    font-size: 13px;
+  }
+  .is-compact .chat-model {
+    display: none;
+  }
+  .is-compact .md :global(.md-table) {
+    min-width: 330px;
+  }
+  .is-compact .thread {
+    padding: 12px;
+  }
+  .is-compact .thread-inner {
+    gap: 10px;
+  }
+  .is-compact .welcome,
+  .is-compact .setup-wrap {
+    padding: 8px 0;
+  }
+  .is-compact .welcome-icon,
+  .is-compact .setup-icon {
+    width: 46px;
+    height: 46px;
+    border-radius: 14px;
+    margin-bottom: 8px;
+  }
+  .is-compact .welcome-icon :global(.icon),
+  .is-compact .setup-icon :global(.icon) {
+    width: 22px;
+    height: 22px;
+  }
+  .is-compact .welcome h2,
+  .is-compact .setup-card h2 {
+    font-size: 18px;
+  }
+  .is-compact .welcome p {
+    font-size: 13px;
+    line-height: 1.8;
+  }
+  .is-compact .suggestion-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    margin-top: 14px;
+    max-width: 100%;
+  }
+  .is-compact .suggestion {
+    padding: 8px 11px;
+    font-size: 12.5px;
+  }
+  .is-compact .setup-card {
+    padding: 16px 14px;
+    gap: 8px;
+    border-radius: 16px;
+  }
+  .is-compact .setup-steps {
+    display: none;
+  }
+  .is-compact .setup-card p {
+    font-size: 12.5px;
+    line-height: 1.8;
+  }
+  .is-compact .user-bubble {
+    max-width: 90%;
+    font-size: 13.5px;
+    padding: 8px 12px;
+  }
+  .is-compact .avatar-ai {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+  }
+  .is-compact .assistant-bubble {
+    padding: 9px 12px;
+    border-radius: 14px;
+  }
+  .is-compact .md {
+    font-size: 13.5px;
+    line-height: 1.8;
+  }
+  .is-compact .tool-row,
+  .is-compact .error-row {
+    padding-inline-start: 36px;
+  }
+  .is-compact .tool-card {
+    max-width: 100%;
+  }
+  .is-compact .composer-wrap {
+    padding: 8px 10px 10px;
+  }
+  .is-compact .composer {
+    padding: 5px 6px 5px 10px;
+    border-radius: 14px;
+  }
+  .is-compact .composer-input {
+    font-size: 13.5px;
+    padding: 6px 2px;
+  }
+  .is-compact .composer-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+  .is-compact .composer-hint {
+    margin-top: 5px;
+    font-size: 10.5px;
+  }
+  .is-compact .composer-hint > span:first-child {
+    display: none;
+  }
+  .is-compact .composer-warning {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+  .is-compact .action-error {
+    margin: 0 10px 4px;
+  }
+
   @media (max-width: 1100px) {
     .conv-panel {
       width: 200px;
     }
-    .chat-model {
+    .assistant:not(.is-compact) .chat-model {
       display: none;
     }
   }

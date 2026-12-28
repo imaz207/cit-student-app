@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from '../stores/app.svelte';
-  import { SECTION_KEYS } from '../types';
-  import { SECTION_LABELS, formatRelativeShort } from '../format';
+  import { SECTION_KEYS, type AccountRecord } from '../types';
+  import { SECTION_LABELS, formatRelativeShort, initials } from '../format';
   import Icon from './Icon.svelte';
 
   let studentId = $state('');
@@ -10,6 +10,7 @@
   let showPassword = $state(false);
   let formError = $state<string | null>(null);
   let forgetId = $state<string | null>(null);
+  let savedBusyId = $state<string | null>(null);
   let sidInput = $state<HTMLInputElement | null>(null);
 
   onMount(() => {
@@ -41,6 +42,18 @@
     const ok = await app.login(studentId, password);
     if (ok) {
       password = '';
+    }
+  }
+
+  async function loginSaved(acc: AccountRecord): Promise<void> {
+    if (app.loginRunning) return;
+    formError = null;
+    savedBusyId = acc.accountId;
+    try {
+      const ok = await app.loginSaved(acc.accountId);
+      if (ok) password = '';
+    } finally {
+      savedBusyId = null;
     }
   }
 
@@ -195,12 +208,26 @@
           <div class="saved-title">حسابات محفوظة على هذا الجهاز</div>
           {#each app.savedAccounts as acc (acc.accountId)}
             <div class="saved-row">
-              <div class="saved-info">
-                <span class="saved-name">{acc.displayName || 'حساب طالب'}</span>
-                <span class="saved-meta">
-                  رقم القيد {acc.studentId} • آخر استخدام {formatRelativeShort(acc.lastUsedAt)}
+              <button
+                type="button"
+                class="saved-main"
+                onclick={() => loginSaved(acc)}
+                disabled={app.loginRunning}
+                title="الدخول بهذا الحساب"
+              >
+                <span class="saved-avatar">{initials(acc.displayName || acc.studentId)}</span>
+                <span class="saved-info">
+                  <span class="saved-name">{acc.displayName || 'حساب طالب'}</span>
+                  <span class="saved-meta">
+                    رقم القيد {acc.studentId} • آخر استخدام {formatRelativeShort(acc.lastUsedAt)}
+                  </span>
                 </span>
-              </div>
+                {#if savedBusyId === acc.accountId && app.loginRunning}
+                  <span class="spinner spinner-sm saved-go"></span>
+                {:else}
+                  <span class="saved-go" aria-hidden="true"><Icon name="chevron-left" size={17} /></span>
+                {/if}
+              </button>
               {#if forgetId === acc.accountId}
                 <span class="saved-confirm">
                   <button type="button" class="btn btn-danger btn-sm" onclick={() => forget(acc.accountId)}>
@@ -213,10 +240,11 @@
               {:else}
                 <button
                   type="button"
-                  class="btn btn-ghost btn-sm btn-icon"
+                  class="btn btn-ghost btn-sm btn-icon saved-del"
                   onclick={() => (forgetId = acc.accountId)}
                   title="حذف الحساب وبياناته من الجهاز"
                   aria-label="حذف الحساب من الجهاز"
+                  disabled={app.loginRunning}
                 >
                   <Icon name="trash" size={15} />
                 </button>
@@ -235,8 +263,8 @@
     height: 100%;
     overflow-y: auto;
     display: flex;
-    background: #1a1d22;
-    color: #fff;
+    background: var(--login-bg);
+    color: var(--text);
   }
   .login-bg {
     position: absolute;
@@ -254,14 +282,14 @@
     height: 560px;
     top: -220px;
     inset-inline-start: -160px;
-    background: radial-gradient(circle, rgba(251, 146, 60, 0.3), transparent 65%);
+    background: radial-gradient(circle, var(--login-glow-1), transparent 65%);
   }
   .glow-2 {
     width: 520px;
     height: 520px;
     bottom: -220px;
     inset-inline-end: -140px;
-    background: radial-gradient(circle, rgba(217, 82, 10, 0.24), transparent 65%);
+    background: radial-gradient(circle, var(--login-glow-2), transparent 65%);
   }
 
   .login-wrap {
@@ -292,11 +320,12 @@
     font-weight: 800;
     line-height: 1.3;
     letter-spacing: 0;
+    color: var(--text);
   }
   .hero-sub {
     font-size: 15.5px;
     font-weight: 600;
-    color: #fdba74;
+    color: var(--accent);
     margin-top: 2px;
   }
   .hero-text {
@@ -304,7 +333,7 @@
     max-width: 430px;
     font-size: 14.5px;
     line-height: 1.95;
-    color: #b9c1cb;
+    color: var(--text-muted);
   }
   .hero-points {
     list-style: none;
@@ -314,7 +343,7 @@
     flex-direction: column;
     gap: 10px;
     font-size: 13.5px;
-    color: #dde2e8;
+    color: var(--text);
   }
   .hero-points li {
     display: flex;
@@ -322,17 +351,17 @@
     gap: 9px;
   }
   .hero-points :global(.icon) {
-    color: #fb923c;
+    color: var(--accent);
     flex: none;
   }
 
   .login-card {
     background: var(--bg-elevated);
     color: var(--text);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border);
     border-radius: 22px;
     padding: 28px 26px 22px;
-    box-shadow: 0 34px 90px -34px rgba(0, 0, 0, 0.75);
+    box-shadow: var(--shadow-lg);
     display: flex;
     flex-direction: column;
     gap: 15px;
@@ -516,12 +545,56 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 10px;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 12px;
     background: var(--bg-soft);
+    border: 1px solid transparent;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease;
+  }
+  .saved-row:hover {
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+    background: var(--accent-soft);
+  }
+  .saved-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 7px;
+    border: none;
+    border-radius: 9px;
+    background: transparent;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+  }
+  .saved-main:hover:not(:disabled) .saved-go {
+    color: var(--accent);
+    transform: translateX(-2px);
+  }
+  .saved-main:disabled {
+    cursor: default;
+    opacity: 0.7;
+  }
+  .saved-avatar {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, #fb923c, #d9520a);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
   }
   .saved-info {
+    flex: 1;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -529,7 +602,7 @@
   }
   .saved-name {
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 700;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -540,6 +613,17 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .saved-go {
+    flex: none;
+    display: inline-flex;
+    color: var(--text-faint);
+    transition:
+      color 0.15s ease,
+      transform 0.15s ease;
+  }
+  .saved-del {
+    flex: none;
   }
   .saved-confirm {
     flex: none;

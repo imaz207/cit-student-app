@@ -102,6 +102,10 @@
     <rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
   {:else if name === 'zap'}
     <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" />
+  {:else if name === 'history'}
+    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" />
+  {:else if name === 'expand'}
+    <path d="M15 3h6v6" /><path d="M9 21H3v-6" /><path d="M21 3l-7 7" /><path d="M3 21l7-7" />
   {:else}
     <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16h.01" />
   {/if}

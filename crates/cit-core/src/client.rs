@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use reqwest::header::{HeaderMap, ACCEPT, CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE};
 use reqwest::{Client, Response, StatusCode};
 use tokio::sync::Mutex as AsyncMutex;
+use url::Url;
 
 use crate::error::CoreError;
 use crate::models::{
@@ -27,6 +28,98 @@ pub const RESULT_PATH: &str = "/resultab/result.php";
 pub const LOGOUT_PATH: &str = "/resultab/logout.php";
 
 const USER_AGENT: &str = "CIT-Student-App/0.1 (Windows)";
+
+/// Hard caps on what we are willing to read from the portal (defence against
+/// a misbehaving or compromised server exhausting memory).
+const MAX_HTML_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PHOTO_BYTES: usize = 5 * 1024 * 1024;
+const MAX_SESSION_COOKIE_LEN: usize = 256;
+const MAX_STUDENT_ID_CHARS: usize = 64;
+const MAX_PASSWORD_BYTES: usize = 256;
+
+/// Validate and canonicalize the portal base URL.
+///
+/// HTTPS is required; plain HTTP is accepted only for loopback hosts (local
+/// mock servers in tests/CLI). Credentials, query strings and fragments are
+/// rejected so the session cookie can never be sent to an unexpected target.
+pub fn validate_base_url(raw: &str) -> Result<String, CoreError> {
+    let s = raw.trim().trim_end_matches('/');
+    let url = Url::parse(s).map_err(|_| CoreError::Other("عنوان المنظومة غير صالح.".into()))?;
+    let host = url.host_str().unwrap_or("");
+    if host.is_empty() {
+        return Err(CoreError::Other(
+            "عنوان المنظومة يجب أن يحتوي على اسم النطاق.".into(),
+        ));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(CoreError::Other(
+            "عنوان المنظومة يجب ألا يحتوي على بيانات دخول.".into(),
+        ));
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(CoreError::Other(
+            "عنوان المنظومة يجب ألا يحتوي على معاملات استعلام.".into(),
+        ));
+    }
+    let is_local = matches!(host, "localhost" | "127.0.0.1" | "::1");
+    if url.scheme() != "https" && !(url.scheme() == "http" && is_local) {
+        return Err(CoreError::Other(
+            "يجب أن يكون عنوان المنظومة https://.".into(),
+        ));
+    }
+    Ok(s.to_string())
+}
+
+fn page_label(path: &str) -> &'static str {
+    match path {
+        DASHBOARD_PATH => "الرئيسية",
+        TIMETABLE_PATH => "جدول المحاضرات",
+        EXAMS_PATH => "جدول الامتحانات",
+        COURSES_PATH => "المقررات",
+        TRANSCRIPT_PATH => "كشف الدرجات",
+        PLAN_PATH => "الخطة الدراسية",
+        CONTACT_PATH => "التواصل",
+        RESULT_PATH => "النتيجة",
+        _ => "المنظومة",
+    }
+}
+
+/// Read a response body while enforcing a hard byte limit.
+async fn read_limited(mut resp: Response, max: usize, page: &str) -> Result<Vec<u8>, CoreError> {
+    if let Some(len) = resp.content_length() {
+        if len > max as u64 {
+            return Err(CoreError::parse(
+                page,
+                "استجابة المنظومة أكبر من الحد المسموح",
+            ));
+        }
+    }
+    let mut out: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(CoreError::network)? {
+        if out.len().saturating_add(chunk.len()) > max {
+            return Err(CoreError::parse(
+                page,
+                "استجابة المنظومة أكبر من الحد المسموح",
+            ));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+fn clean_cookie_value(value: &str) -> Option<String> {
+    let v = value.trim().trim_matches('"');
+    if v.is_empty() || v.len() > MAX_SESSION_COOKIE_LEN {
+        return None;
+    }
+    if v.chars()
+        .all(|c| c.is_ascii_graphic() && c != ';' && c != ',' && c != '"' && c != '\\')
+    {
+        Some(v.to_string())
+    } else {
+        None
+    }
+}
 
 /// Result of probing `result.php`.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +165,8 @@ impl CitClient {
         base_url: impl Into<String>,
         min_interval: Duration,
     ) -> Result<Self, CoreError> {
+        let raw = base_url.into();
+        let base_url = validate_base_url(&raw)?;
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
@@ -81,7 +176,7 @@ impl CitClient {
             .map_err(CoreError::network)?;
         Ok(Self {
             http,
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            base_url,
             session: Mutex::new(None),
             gate: AsyncMutex::new(None),
             min_interval,
@@ -97,9 +192,8 @@ impl CitClient {
     }
 
     pub fn set_session_cookie(&self, value: Option<String>) {
-        *self.session.lock().unwrap_or_else(|e| e.into_inner()) = value
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
+        *self.session.lock().unwrap_or_else(|e| e.into_inner()) =
+            value.as_deref().and_then(clean_cookie_value);
     }
 
     pub fn clear_session(&self) {
@@ -131,7 +225,13 @@ impl CitClient {
     /// fresh `PHPSESSID`; wrong credentials re-render the login page (`200`).
     pub async fn login(&self, student_id: &str, password: &str) -> Result<(), CoreError> {
         let sid = student_id.trim();
-        if sid.is_empty() || password.is_empty() {
+        if sid.is_empty()
+            || password.is_empty()
+            || sid.chars().count() > MAX_STUDENT_ID_CHARS
+            || password.len() > MAX_PASSWORD_BYTES
+            || sid.chars().any(char::is_control)
+            || password.chars().any(char::is_control)
+        {
             return Err(CoreError::InvalidCredentials);
         }
         self.throttle().await;
@@ -203,7 +303,8 @@ impl CitClient {
             .await?;
         let status = resp.status();
         if status == StatusCode::OK {
-            return resp.text().await.map_err(CoreError::network);
+            let bytes = read_limited(resp, MAX_HTML_BYTES, page_label(path)).await?;
+            return Ok(String::from_utf8_lossy(&bytes).into_owned());
         }
         if status.is_redirection() {
             let loc = header_str(resp.headers(), LOCATION.as_str());
@@ -261,7 +362,8 @@ impl CitClient {
             .await?;
         let status = resp.status();
         if status == StatusCode::OK {
-            let html = resp.text().await.map_err(CoreError::network)?;
+            let bytes = read_limited(resp, MAX_HTML_BYTES, page_label(RESULT_PATH)).await?;
+            let html = String::from_utf8_lossy(&bytes);
             return Ok(ResultProbe::Available(parsers::parse_generic_page(&html)));
         }
         if status.is_redirection() {
@@ -309,13 +411,22 @@ impl CitClient {
                 status: status.as_u16(),
             });
         }
-        let content_type = header_str(resp.headers(), CONTENT_TYPE.as_str());
-        let content_type = if content_type.is_empty() {
-            "image/jpeg".to_string()
-        } else {
-            content_type
-        };
-        let bytes = resp.bytes().await.map_err(CoreError::network)?.to_vec();
+        let raw_ct = header_str(resp.headers(), CONTENT_TYPE.as_str()).to_ascii_lowercase();
+        let ct = raw_ct.split(';').next().unwrap_or("").trim();
+        let content_type = match ct {
+            "" | "image/jpeg" | "image/jpg" => "image/jpeg",
+            "image/png" => "image/png",
+            "image/webp" => "image/webp",
+            "image/gif" => "image/gif",
+            _ => {
+                return Err(CoreError::parse("الصورة الشخصية", "نوع الصورة غير مدعوم"));
+            }
+        }
+        .to_string();
+        let bytes = read_limited(resp, MAX_PHOTO_BYTES, "الصورة الشخصية").await?;
+        if bytes.is_empty() {
+            return Err(CoreError::parse("الصورة الشخصية", "الصورة فارغة"));
+        }
         Ok(Photo {
             bytes,
             content_type,
@@ -337,7 +448,9 @@ fn parse_set_cookies(headers: &HeaderMap) -> HashMap<String, String> {
         if let Ok(raw) = value.to_str() {
             if let Some(pair) = raw.split(';').next() {
                 if let Some((k, v)) = pair.split_once('=') {
-                    out.insert(k.trim().to_string(), v.trim().to_string());
+                    if let Some(v) = clean_cookie_value(v) {
+                        out.insert(k.trim().to_string(), v);
+                    }
                 }
             }
         }

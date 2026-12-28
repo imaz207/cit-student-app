@@ -871,9 +871,24 @@ async fn conversation_ownership_and_crud() {
 async fn settings_keys_connection_test_and_unredacted_mode() {
     let rig = make_rig().await;
 
-    // Settings sanitisation + presets.
-    assert_eq!(AssistantService::presets().len(), 3);
-    assert_eq!(AssistantService::presets()[0].id, "token-harbor");
+    // Settings sanitisation + presets (a curated list of known providers plus
+    // a custom "add provider" entry at the end).
+    let presets = AssistantService::presets();
+    assert!(presets.len() >= 15);
+    assert_eq!(presets[0].id, "token-harbor");
+    let custom = presets.last().unwrap();
+    assert_eq!(custom.id, "openai-compatible");
+    assert!(custom.needs_base_url);
+    for p in presets {
+        if !p.needs_base_url {
+            assert!(
+                !p.default_base_url.is_empty(),
+                "preset {} lacks a URL",
+                p.id
+            );
+            assert_eq!(p.id.trim(), p.id);
+        }
+    }
     let mut s = rig.service.settings();
     s.model = "  test-model  ".into();
     s.base_url = format!("  {}/v1/  ", rig.server.uri());
@@ -984,4 +999,68 @@ async fn settings_keys_connection_test_and_unredacted_mode() {
     let healed = rig3.service.settings();
     assert_eq!(healed.base_url, "https://tokenharbor.ai/v1");
     assert_eq!(healed.model, "deepseek-v4.1-flash:free");
+}
+
+#[tokio::test]
+async fn hardening_input_limits_and_identifier_sanitisation() {
+    let rig = make_rig().await;
+
+    // Oversized user messages are rejected before any conversation is created.
+    let too_long = "س".repeat(cit_ai::assistant::MAX_USER_MESSAGE_CHARS + 1);
+    let (events, _) = run_turn(&rig, None, &too_long).await;
+    assert!(matches!(
+        terminal(&events),
+        AiEvent::Error { code, .. } if code == "invalid_config"
+    ));
+    assert!(rig
+        .service
+        .list_conversations("acc_test")
+        .unwrap()
+        .is_empty());
+
+    // Conversation titles are flattened and capped.
+    let long_title = format!("  عنوان\n طويل {}  ", "ج".repeat(300));
+    let conv = rig
+        .service
+        .create_conversation("acc_test", &long_title)
+        .unwrap();
+    assert!(conv.title.chars().count() <= cit_ai::assistant::MAX_CONVERSATION_TITLE_CHARS);
+    assert!(!conv.title.contains('\n'));
+    rig.service
+        .rename_conversation(&conv.id, &long_title)
+        .unwrap();
+    let renamed = rig
+        .service
+        .store()
+        .get_conversation(&conv.id)
+        .unwrap()
+        .unwrap();
+    assert!(renamed.title.chars().count() <= cit_ai::assistant::MAX_CONVERSATION_TITLE_CHARS);
+
+    // Provider ids that could escape the secret-store key namespace are rejected.
+    assert!(rig.service.save_api_key("bad id/../x", "k").is_err());
+    assert!(rig.service.has_api_key("bad\nid").is_err());
+    assert!(rig.service.delete_api_key("").is_err());
+
+    // Settings sanitisation bounds every field.
+    let mut s = rig.service.settings();
+    s.provider_id = " custom id/../ ".into();
+    s.base_url = format!("https://api.example.com/{}", "a".repeat(700));
+    s.model = format!("  {}  ", "m".repeat(300));
+    s.custom_instructions = "ت".repeat(2500);
+    s.models = vec![
+        format!("  {}  ", "x".repeat(300)),
+        " b ".into(),
+        "b".into(),
+        "   ".into(),
+    ];
+    let saved = rig.service.save_settings(&s).unwrap();
+    assert!(saved.provider_id.starts_with("customid"));
+    assert!(!saved.provider_id.contains('/') && !saved.provider_id.contains(' '));
+    assert!(saved.base_url.chars().count() <= 500);
+    assert!(saved.model.chars().count() <= 200);
+    assert_eq!(saved.custom_instructions.chars().count(), 2000);
+    assert_eq!(saved.models.len(), 2);
+    assert_eq!(saved.models[0], "b");
+    assert!(saved.models[1].chars().count() <= 200);
 }

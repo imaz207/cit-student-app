@@ -846,3 +846,51 @@ async fn client_sends_cookie_and_detects_expired_session() {
         CoreError::SessionExpired
     ));
 }
+
+#[tokio::test]
+async fn sign_in_saved_uses_stored_password() {
+    let server = MockServer::start().await;
+    mount_portal(&server).await;
+    let (service, store, secrets) = test_service(&server);
+
+    // Saved account with a stored password and no session cookie.
+    let account_id = CitService::account_id_for(STUDENT_ID);
+    let now = cit_core::now_unix();
+    store
+        .upsert_account(&AccountRecord {
+            account_id: account_id.clone(),
+            student_id: STUDENT_ID.to_string(),
+            display_name: STUDENT_ID.to_string(),
+            department: None,
+            term: None,
+            created_at: now,
+            last_used_at: now,
+        })
+        .unwrap();
+    secrets
+        .set(&password_secret_key(&account_id), PASSWORD)
+        .unwrap();
+
+    let report = service.sign_in_saved(&account_id, None).await.unwrap();
+    assert!(
+        report.error.is_none(),
+        "unexpected error: {:?}",
+        report.error
+    );
+    assert_eq!(report.account_id, account_id);
+    assert_eq!(report.results.len(), 8);
+    assert_eq!(
+        store.last_account_id().unwrap().as_deref(),
+        Some(account_id.as_str())
+    );
+
+    // Unknown accounts and accounts without a stored password are rejected.
+    let err = service
+        .sign_in_saved("acc_0000000000000000", None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Other(_)));
+    secrets.delete(&password_secret_key(&account_id)).unwrap();
+    let err = service.sign_in_saved(&account_id, None).await.unwrap_err();
+    assert!(matches!(err, CoreError::Other(_)));
+}

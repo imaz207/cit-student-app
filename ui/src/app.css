@@ -86,19 +86,19 @@
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg: #f4f1ec;
+  --bg: #f6f3ee;
   --bg-elevated: #ffffff;
-  --bg-soft: #f1ede7;
-  --bg-soft-2: #e9e4dc;
-  --bg-hover: #ebe6de;
-  --text: #1e2328;
-  --text-muted: #5f6b78;
-  --text-faint: #8b95a1;
-  --border: #e6e0d7;
-  --border-strong: #d5cec3;
+  --bg-soft: #f1ece5;
+  --bg-soft-2: #e9e2d8;
+  --bg-hover: #efe9e0;
+  --text: #1f2328;
+  --text-muted: #5c6672;
+  --text-faint: #8a929c;
+  --border: #e8e1d7;
+  --border-strong: #d6cdc0;
   --accent: #d9520a;
   --accent-strong: #b8430a;
-  --accent-soft: #fff0e4;
+  --accent-soft: #fff1e6;
   --accent-soft-2: #ffe2cd;
   --accent-ring: rgba(217, 82, 10, 0.18);
   --btn-accent: #dd560d;
@@ -111,20 +111,51 @@
   --warn-soft: #fdf1dc;
   --info: #1d5fc4;
   --info-soft: #e4eefc;
-  --shadow-sm: 0 1px 2px rgba(24, 20, 14, 0.04), 0 2px 8px -4px rgba(24, 20, 14, 0.06);
-  --shadow-md: 0 10px 30px -14px rgba(24, 20, 14, 0.18);
-  --shadow-lg: 0 24px 60px -24px rgba(24, 20, 14, 0.28);
+  --shadow-sm: 0 1px 2px rgba(31, 26, 18, 0.04), 0 2px 8px -4px rgba(31, 26, 18, 0.07);
+  --shadow-md: 0 12px 30px -16px rgba(31, 26, 18, 0.16);
+  --shadow-lg: 0 24px 60px -26px rgba(31, 26, 18, 0.24);
 
-  /* Sidebar (dark gray branding in both themes) */
-  --side-bg: #20242a;
-  --side-bg-soft: #2a2f37;
-  --side-text: #eef0f3;
-  --side-muted: #9aa3ae;
-  --side-border: rgba(255, 255, 255, 0.08);
-  --side-hover: rgba(255, 255, 255, 0.07);
+  /* Feature / hero surfaces (light: warm and airy) */
+  --hero-bg:
+    radial-gradient(90% 140% at 100% 0%, rgba(251, 146, 60, 0.26), transparent 58%),
+    linear-gradient(135deg, #fffaf4 0%, #ffefdf 55%, #ffe4cf 100%);
+  --hero-border: rgba(217, 82, 10, 0.14);
+  --hero-text: #2b1c10;
+  --hero-muted: #7a5a43;
+  --hero-accent: #c2410c;
+  --hero-chip-bg: rgba(255, 255, 255, 0.72);
+  --hero-chip-border: rgba(217, 82, 10, 0.16);
+  --hero-chip-text: #7c3a10;
+  --hero-panel-bg: rgba(255, 255, 255, 0.62);
+  --hero-panel-border: rgba(217, 82, 10, 0.14);
+  --hero-panel-label: #8a5a3a;
+  --hero-progress-bg: rgba(217, 82, 10, 0.14);
+  --hero-ring: rgba(217, 82, 10, 0.1);
+  --hero-shadow: 0 14px 34px -22px rgba(180, 80, 15, 0.35);
 
-  --toast-bg: #23272e;
-  --toast-text: #f4f5f7;
+  /* Sidebar (light theme: warm white with orange accents) */
+  --side-bg: #ffffff;
+  --side-bg-soft: #f6f1ea;
+  --side-bg-soft-hover: #efe7dc;
+  --side-text: #1f2328;
+  --side-nav-text: #3d4754;
+  --side-nav-hover-text: #1f2328;
+  --side-muted: #6b7280;
+  --side-border: #e9e2d8;
+  --side-hover: #f3ede4;
+  --side-active-bg: #fff0e4;
+  --side-active-text: #b8430a;
+  --side-accent: #d9520a;
+  --side-glow: rgba(251, 146, 60, 0.1);
+
+  /* Login screen */
+  --login-bg: #f7f3ee;
+  --login-glow-1: rgba(251, 146, 60, 0.2);
+  --login-glow-2: rgba(217, 82, 10, 0.12);
+
+  --toast-bg: #ffffff;
+  --toast-text: #1f2328;
+  --toast-border: #e8e1d7;
 
   --radius: 16px;
   --radius-sm: 11px;
@@ -163,15 +194,45 @@
   --shadow-md: 0 12px 32px -16px rgba(0, 0, 0, 0.6);
   --shadow-lg: 0 26px 60px -24px rgba(0, 0, 0, 0.7);
 
+  /* Feature / hero surfaces (dark: charcoal with orange glow) */
+  --hero-bg:
+    radial-gradient(90% 140% at 100% 0%, rgba(251, 146, 60, 0.32), transparent 58%),
+    linear-gradient(135deg, #262b33 0%, #1d2026 55%, #23272e 100%);
+  --hero-border: transparent;
+  --hero-text: #ffffff;
+  --hero-muted: #c9d0d8;
+  --hero-accent: #fdba74;
+  --hero-chip-bg: rgba(255, 255, 255, 0.09);
+  --hero-chip-border: rgba(255, 255, 255, 0.08);
+  --hero-chip-text: #e4e8ed;
+  --hero-panel-bg: rgba(255, 255, 255, 0.07);
+  --hero-panel-border: rgba(255, 255, 255, 0.09);
+  --hero-panel-label: #cbd2da;
+  --hero-progress-bg: rgba(255, 255, 255, 0.14);
+  --hero-ring: rgba(251, 146, 60, 0.08);
+  --hero-shadow: var(--shadow-md);
+
   --side-bg: #17191d;
   --side-bg-soft: #21252b;
+  --side-bg-soft-hover: #2f353e;
   --side-text: #eef0f3;
+  --side-nav-text: #c9d0d8;
+  --side-nav-hover-text: #ffffff;
   --side-muted: #9aa3ae;
   --side-border: rgba(255, 255, 255, 0.07);
   --side-hover: rgba(255, 255, 255, 0.06);
+  --side-active-bg: rgba(251, 146, 60, 0.15);
+  --side-active-text: #ffffff;
+  --side-accent: #fb923c;
+  --side-glow: rgba(251, 146, 60, 0.16);
+
+  --login-bg: #1a1d22;
+  --login-glow-1: rgba(251, 146, 60, 0.3);
+  --login-glow-2: rgba(217, 82, 10, 0.24);
 
   --toast-bg: #2c313a;
   --toast-text: #f4f5f7;
+  --toast-border: rgba(255, 255, 255, 0.08);
 }
 
 /* ------------------------------------------------------------------ reset */
@@ -854,13 +915,16 @@ img {
 
 .toasts {
   position: fixed;
-  left: 22px;
+  left: 50%;
   bottom: 20px;
+  transform: translateX(-50%);
   z-index: 200;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
-  max-width: min(420px, calc(100vw - 44px));
+  width: max-content;
+  max-width: min(440px, calc(100vw - 44px));
   pointer-events: none;
 }
 .toast {
@@ -876,20 +940,20 @@ img {
   font-size: 13.5px;
   line-height: 1.65;
   animation: toast-in 0.22s ease;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--toast-border);
 }
 .toast .icon {
   flex: none;
   margin-top: 2px;
 }
 .toast-success .icon {
-  color: #4ade80;
+  color: var(--success);
 }
 .toast-error .icon {
-  color: #f87171;
+  color: var(--danger);
 }
 .toast-info .icon {
-  color: #7cb2ff;
+  color: var(--info);
 }
 .toast-msg {
   flex: 1;
@@ -900,7 +964,7 @@ img {
   flex: none;
   background: transparent;
   border: none;
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--text-faint);
   padding: 2px;
   margin-top: 1px;
   border-radius: 6px;
@@ -908,8 +972,8 @@ img {
   place-items: center;
 }
 .toast-close:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+  background: var(--bg-soft);
 }
 
 /* -------------------------------------------------------------- markdown */

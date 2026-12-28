@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
 use crate::client::{CitClient, DEFAULT_BASE_URL};
 use crate::error::CoreError;
@@ -182,6 +183,31 @@ impl CitService {
             .await;
         self.touch_account(&account_id);
         Ok(report)
+    }
+
+    /// Sign in to a previously saved account using its stored password
+    /// (one-click login from the saved accounts list on the login screen).
+    pub async fn sign_in_saved(
+        &self,
+        account_id: &str,
+        progress: Option<ProgressFn<'_>>,
+    ) -> Result<SyncReport, CoreError> {
+        let account = self
+            .store
+            .get_account(account_id)?
+            .ok_or_else(|| CoreError::Other("الحساب غير موجود.".to_string()))?;
+        let mut password = self
+            .secrets
+            .get(&password_secret_key(account_id))?
+            .ok_or_else(|| {
+                CoreError::Other(
+                    "لا توجد كلمة مرور محفوظة لهذا الحساب. احذفه من القائمة ثم سجّل الدخول من جديد."
+                        .to_string(),
+                )
+            })?;
+        let result = self.sign_in(&account.student_id, &password, progress).await;
+        password.zeroize();
+        result
     }
 
     /// Sync the last used account (startup refresh). Returns `Ok(None)` when

@@ -20,6 +20,42 @@ use crate::provider::{normalize_base_url, AiClient, ConnectionCheck};
 use crate::settings::{AiSettings, PRESETS, SETTINGS_KEY};
 use crate::tools::ToolBackend;
 
+/// Max characters accepted for one user message.
+pub const MAX_USER_MESSAGE_CHARS: usize = 8_000;
+/// Max characters kept for a conversation title.
+pub const MAX_CONVERSATION_TITLE_CHARS: usize = 120;
+const MAX_PROVIDER_ID_CHARS: usize = 64;
+const MAX_BASE_URL_CHARS: usize = 500;
+const MAX_MODEL_ID_CHARS: usize = 200;
+
+/// Sanitize a provider id so it is safe to embed in a secret-store key name.
+fn clean_provider_id(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+        .take(MAX_PROVIDER_ID_CHARS)
+        .collect()
+}
+
+fn provider_id_for_key(raw: &str) -> Result<String, AiError> {
+    let trimmed = raw.trim();
+    let cleaned = clean_provider_id(trimmed);
+    if trimmed.is_empty() || cleaned != trimmed {
+        return Err(AiError::InvalidConfig("معرّف المزوّد غير صالح.".into()));
+    }
+    Ok(cleaned)
+}
+
+fn clean_title(raw: &str, fallback: &str) -> String {
+    let flat: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let out: String = flat.chars().take(MAX_CONVERSATION_TITLE_CHARS).collect();
+    if out.is_empty() {
+        fallback.to_string()
+    } else {
+        out
+    }
+}
+
 /// Parameters for one assistant turn.
 pub struct RunRequest {
     pub account_id: String,
@@ -86,17 +122,23 @@ impl AssistantService {
     }
 
     fn sanitize(settings: &mut AiSettings) {
-        settings.provider_id = settings.provider_id.trim().to_string();
+        settings.provider_id = clean_provider_id(&settings.provider_id);
         if settings.provider_id.is_empty() {
             settings.provider_id = crate::settings::DEFAULT_PROVIDER_ID.to_string();
         }
         let raw_url = settings.base_url.trim();
-        settings.base_url = if raw_url.ends_with("://") {
+        let url = if raw_url.ends_with("://") {
             raw_url.to_string()
         } else {
             raw_url.trim_end_matches('/').to_string()
         };
-        settings.model = settings.model.trim().to_string();
+        settings.base_url = url.chars().take(MAX_BASE_URL_CHARS).collect();
+        settings.model = settings
+            .model
+            .trim()
+            .chars()
+            .take(MAX_MODEL_ID_CHARS)
+            .collect();
         settings.custom_instructions = settings
             .custom_instructions
             .trim()
@@ -106,7 +148,12 @@ impl AssistantService {
         let mut models: Vec<String> = settings
             .models
             .iter()
-            .map(|m| m.trim().to_string())
+            .map(|m| {
+                m.trim()
+                    .chars()
+                    .take(MAX_MODEL_ID_CHARS)
+                    .collect::<String>()
+            })
             .filter(|m| !m.is_empty())
             .collect();
         models.sort();
@@ -133,7 +180,8 @@ impl AssistantService {
 
     /// Read the API key for a provider. **Never expose this to the UI.**
     pub fn api_key(&self, provider_id: &str) -> Result<Option<String>, AiError> {
-        Ok(self.secrets.get(&ai_key_secret_key(provider_id))?)
+        let id = provider_id_for_key(provider_id)?;
+        Ok(self.secrets.get(&ai_key_secret_key(&id))?)
     }
 
     pub fn has_api_key(&self, provider_id: &str) -> Result<bool, AiError> {
@@ -145,7 +193,8 @@ impl AssistantService {
 
     /// Save (or clear, when `api_key` is blank) the API key for a provider.
     pub fn save_api_key(&self, provider_id: &str, api_key: &str) -> Result<(), AiError> {
-        let key = ai_key_secret_key(provider_id);
+        let id = provider_id_for_key(provider_id)?;
+        let key = ai_key_secret_key(&id);
         let trimmed = api_key.trim();
         if trimmed.is_empty() {
             self.secrets.delete(&key)?;
@@ -156,7 +205,8 @@ impl AssistantService {
     }
 
     pub fn delete_api_key(&self, provider_id: &str) -> Result<(), AiError> {
-        self.secrets.delete(&ai_key_secret_key(provider_id))?;
+        let id = provider_id_for_key(provider_id)?;
+        self.secrets.delete(&ai_key_secret_key(&id))?;
         Ok(())
     }
 
@@ -245,11 +295,18 @@ impl AssistantService {
         account_id: &str,
         title: &str,
     ) -> Result<Conversation, AiError> {
-        Ok(self.store.create_conversation(account_id, title)?)
+        let title = clean_title(title, "محادثة جديدة");
+        Ok(self.store.create_conversation(account_id, &title)?)
     }
 
     pub fn rename_conversation(&self, id: &str, title: &str) -> Result<(), AiError> {
-        Ok(self.store.rename_conversation(id, title)?)
+        let flat: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if flat.is_empty() {
+            // Blank titles are ignored (same as the store layer).
+            return Ok(());
+        }
+        let title = clean_title(&flat, "محادثة جديدة");
+        Ok(self.store.rename_conversation(id, &title)?)
     }
 
     pub fn delete_conversation(&self, account_id: &str, id: &str) -> Result<(), AiError> {
@@ -278,6 +335,12 @@ impl AssistantService {
             let _ = tx.send(error_event(&AiError::InvalidConfig(
                 "اكتب رسالتك أولاً.".into(),
             )));
+            return;
+        }
+        if text.chars().count() > MAX_USER_MESSAGE_CHARS {
+            let _ = tx.send(error_event(&AiError::InvalidConfig(format!(
+                "الرسالة طويلة جداً. اختصرها إلى {MAX_USER_MESSAGE_CHARS} حرف كحد أقصى."
+            ))));
             return;
         }
 

@@ -82,7 +82,7 @@
   {:else}
     <section class="hero">
       <div class="hero-main">
-        {#if photo}
+        {#if photo && app.showPhoto}
           <img class="hero-photo" src={photo} alt="" />
         {:else}
           <div class="hero-photo hero-photo-fallback">{initials(profile.fullName || 'طالب')}</div>
@@ -240,11 +240,10 @@
     padding: 24px 26px;
     border-radius: 20px;
     overflow: hidden;
-    color: #fff;
-    background:
-      radial-gradient(90% 140% at 100% 0%, rgba(251, 146, 60, 0.32), transparent 58%),
-      linear-gradient(135deg, #262b33 0%, #1d2026 55%, #23272e 100%);
-    box-shadow: var(--shadow-md);
+    color: var(--hero-text);
+    background: var(--hero-bg);
+    border: 1px solid var(--hero-border);
+    box-shadow: var(--hero-shadow);
   }
   .hero::after {
     content: '';
@@ -254,7 +253,7 @@
     width: 260px;
     height: 260px;
     border-radius: 50%;
-    border: 34px solid rgba(251, 146, 60, 0.08);
+    border: 34px solid var(--hero-ring);
     pointer-events: none;
   }
   .hero-main {
@@ -271,8 +270,8 @@
     height: 78px;
     border-radius: 22px;
     object-fit: cover;
-    border: 2px solid rgba(255, 255, 255, 0.18);
-    background: #2c323b;
+    border: 2px solid var(--hero-chip-border);
+    background: var(--bg-soft);
   }
   .hero-photo-fallback {
     display: grid;
@@ -288,7 +287,7 @@
   .hero-hi {
     font-size: 13px;
     font-weight: 600;
-    color: #fdba74;
+    color: var(--hero-accent);
   }
   .hero-name {
     font-size: 24px;
@@ -296,6 +295,7 @@
     line-height: 1.4;
     margin-top: 1px;
     overflow-wrap: anywhere;
+    color: var(--hero-text);
   }
   .hero-chips {
     display: flex;
@@ -309,9 +309,9 @@
     gap: 5px;
     padding: 3px 10px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.09);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #e4e8ed;
+    background: var(--hero-chip-bg);
+    border: 1px solid var(--hero-chip-border);
+    color: var(--hero-chip-text);
     font-size: 12px;
     font-weight: 500;
     line-height: 1.6;
@@ -329,19 +329,19 @@
     gap: 2px;
     padding: 14px 18px;
     border-radius: 16px;
-    background: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: var(--hero-panel-bg);
+    border: 1px solid var(--hero-panel-border);
   }
   .hero-side-label {
     font-size: 12px;
     font-weight: 600;
-    color: #cbd2da;
+    color: var(--hero-panel-label);
   }
   .hero-side-value {
     font-size: 38px;
     font-weight: 800;
     line-height: 1.25;
-    color: #fdba74;
+    color: var(--hero-accent);
   }
   .hero-side-term {
     font-size: 20px;
@@ -349,12 +349,12 @@
   }
   .hero-side-foot {
     font-size: 11.5px;
-    color: #aeb6c0;
+    color: var(--hero-muted);
   }
 
   .dash-top {
     display: flex;
-    align-items: stretch;
+    align-items: flex-start;
     gap: 16px;
   }
   .metrics-area {

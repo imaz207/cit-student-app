@@ -54,6 +54,32 @@ pub struct TurnEvent {
     pub event: AiEvent,
 }
 
+const MAX_STUDENT_ID_CHARS: usize = 64;
+const MAX_PASSWORD_BYTES: usize = 256;
+const MAX_API_KEY_BYTES: usize = 4096;
+const MAX_MESSAGE_CHARS: usize = 8_000;
+
+/// Account ids are `acc_` followed by 16 lowercase hex characters.
+fn valid_account_id(id: &str) -> bool {
+    id.len() == 20 && id.starts_with("acc_") && id[4..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// API keys are single-line tokens; reject whitespace/control characters and
+/// absurd lengths before they reach the OS secret store.
+fn validate_api_key(raw: &str) -> Result<&str, AppError> {
+    let key = raw.trim();
+    if key.is_empty() {
+        return Ok(key);
+    }
+    if key.len() > MAX_API_KEY_BYTES || key.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(AppError::new(
+            "invalid_input",
+            "مفتاح API غير صالح. الصق المفتاح كما هو دون مسافات أو أسطر إضافية.",
+        ));
+    }
+    Ok(key)
+}
+
 fn current_account(state: &AppState) -> Result<String, AppError> {
     state
         .cit
@@ -100,6 +126,41 @@ pub async fn login(
     student_id: String,
     password: String,
 ) -> Result<LoginResult, AppError> {
+    let sid = student_id.trim();
+    if sid.is_empty()
+        || sid.chars().count() > MAX_STUDENT_ID_CHARS
+        || password.is_empty()
+        || password.len() > MAX_PASSWORD_BYTES
+    {
+        return Err(AppError::new(
+            "invalid_credentials",
+            "رقم القيد أو كلمة المرور غير صحيحة.",
+        ));
+    }
+    let _guard = state.sync_lock.lock().await;
+    let emitter = app.clone();
+    let progress = move |ev: SyncEvent| {
+        let _ = emitter.emit(EVENT_SYNC, &ev);
+    };
+    let report = state.cit.sign_in(sid, &password, Some(&progress)).await?;
+    let startup = state.cit.startup_state()?;
+    Ok(LoginResult {
+        report,
+        cached: startup.cached.unwrap_or_default(),
+    })
+}
+
+/// One-click login to an account already saved on this device (its password
+/// comes from the OS secret store, never from the webview).
+#[tauri::command]
+pub async fn login_saved(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<LoginResult, AppError> {
+    if !valid_account_id(&account_id) {
+        return Err(AppError::new("invalid_input", "معرّف الحساب غير صالح."));
+    }
     let _guard = state.sync_lock.lock().await;
     let emitter = app.clone();
     let progress = move |ev: SyncEvent| {
@@ -107,7 +168,7 @@ pub async fn login(
     };
     let report = state
         .cit
-        .sign_in(student_id.trim(), &password, Some(&progress))
+        .sign_in_saved(&account_id, Some(&progress))
         .await?;
     let startup = state.cit.startup_state()?;
     Ok(LoginResult {
@@ -145,6 +206,9 @@ pub async fn forget_account(
     state: State<'_, AppState>,
     account_id: String,
 ) -> Result<(), AppError> {
+    if !valid_account_id(&account_id) {
+        return Err(AppError::new("invalid_input", "معرّف الحساب غير صالح."));
+    }
     state.cit.forget_account(&account_id)?;
     Ok(())
 }
@@ -176,7 +240,8 @@ pub async fn assistant_save_api_key(
     provider_id: String,
     api_key: String,
 ) -> Result<bool, AppError> {
-    state.assistant.save_api_key(&provider_id, &api_key)?;
+    let key = validate_api_key(&api_key)?;
+    state.assistant.save_api_key(&provider_id, key)?;
     Ok(state.assistant.has_api_key(&provider_id)?)
 }
 
@@ -279,6 +344,12 @@ pub async fn assistant_send(
     if text.is_empty() {
         return Err(AppError::new("invalid_config", "اكتب رسالتك أولاً."));
     }
+    if text.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(AppError::new(
+            "invalid_input",
+            format!("الرسالة طويلة جداً. اختصرها إلى {MAX_MESSAGE_CHARS} حرف كحد أقصى."),
+        ));
+    }
 
     let turn_id = uuid::Uuid::new_v4().to_string();
     let cancel = CancellationToken::new();
@@ -359,4 +430,27 @@ pub async fn assistant_cancel(state: State<'_, AppState>) -> Result<(), AppError
         turn.cancel.cancel();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_ids_are_validated() {
+        assert!(valid_account_id("acc_6f15865543768bc1"));
+        assert!(!valid_account_id("acc_"));
+        assert!(!valid_account_id("acc_6f15865543768bc"));
+        assert!(!valid_account_id("acc_6f15865543768bcz"));
+        assert!(!valid_account_id("../acc_6f15865543768bc1"));
+    }
+
+    #[test]
+    fn api_keys_are_single_line_and_bounded() {
+        assert_eq!(validate_api_key("  sk-test-123  ").unwrap(), "sk-test-123");
+        assert_eq!(validate_api_key("   ").unwrap(), "");
+        assert!(validate_api_key("sk-test\nsecond-line").is_err());
+        assert!(validate_api_key("sk test").is_err());
+        assert!(validate_api_key(&"k".repeat(MAX_API_KEY_BYTES + 1)).is_err());
+    }
 }

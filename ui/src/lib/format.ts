@@ -232,3 +232,112 @@ export const TOOL_LABELS: Record<string, string> = {
   sync_now: 'تحديث البيانات من المنظومة',
   navigate: 'فتح شاشة',
 };
+
+const MODEL_WORDS: Record<string, string> = {
+  gpt: 'GPT',
+  deepseek: 'DeepSeek',
+  claude: 'Claude',
+  gemini: 'Gemini',
+  qwen: 'Qwen',
+  llama: 'Llama',
+  mistral: 'Mistral',
+  mixtral: 'Mixtral',
+  kimi: 'Kimi',
+  glm: 'GLM',
+  grok: 'Grok',
+  gemma: 'Gemma',
+  phi: 'Phi',
+  sonar: 'Sonar',
+  oss: 'OSS',
+  vl: 'VL',
+  ai: 'AI',
+  minimax: 'MiniMax',
+  codestral: 'Codestral',
+  pixtral: 'Pixtral',
+  nemotron: 'Nemotron',
+  command: 'Command',
+  nova: 'Nova',
+  granite: 'Granite',
+  yi: 'Yi',
+  instruct: 'Instruct',
+  chat: 'Chat',
+  coder: 'Coder',
+  flash: 'Flash',
+  pro: 'Pro',
+  max: 'Max',
+  plus: 'Plus',
+  turbo: 'Turbo',
+  mini: 'Mini',
+  nano: 'Nano',
+  lite: 'Lite',
+  fast: 'Fast',
+  ultra: 'Ultra',
+  reasoning: 'Reasoning',
+  preview: 'Preview',
+  latest: 'Latest',
+  thinking: 'Thinking',
+  vision: 'Vision',
+  r1: 'R1',
+  '4o': '4o',
+  o1: 'o1',
+  o3: 'o3',
+  o4: 'o4',
+};
+
+/**
+ * Human-friendly display name for a model id, e.g.
+ * `deepseek-v4.1-flash:free` -> `DeepSeek V4.1 Flash (مجاني)`.
+ * Used in pickers so users see readable names instead of raw ids.
+ */
+export function modelDisplayName(id: string | null | undefined): string {
+  const raw = (id ?? '').trim();
+  if (!raw) return '—';
+  const parts = raw.split('/');
+  let name = parts[parts.length - 1];
+  let free = false;
+  const colon = name.indexOf(':');
+  if (colon > 0) {
+    const head = name.slice(0, colon);
+    const suffix = name.slice(colon + 1).toLowerCase();
+    if (suffix === 'free') {
+      free = true;
+      name = head;
+    } else if (
+      suffix === 'beta' ||
+      suffix === 'latest' ||
+      suffix === 'preview' ||
+      suffix === 'cloud' ||
+      suffix === 'nitro' ||
+      suffix === 'exacto'
+    ) {
+      name = head;
+    } else if (/^\d+(\.\d+)?b$/.test(suffix)) {
+      name = `${head} ${suffix}`;
+    } else {
+      name = `${head} ${suffix}`;
+    }
+  }
+  const tokens = name.split(/[-_\s]+/).filter(Boolean);
+  const pretty = tokens.map((tok) => {
+    const lower = tok.toLowerCase();
+    if (MODEL_WORDS[lower]) return MODEL_WORDS[lower];
+    const compact = /^([a-z]+)(\d.*)$/i.exec(tok);
+    if (compact && MODEL_WORDS[compact[1].toLowerCase()]) {
+      return MODEL_WORDS[compact[1].toLowerCase()] + compact[2];
+    }
+    if (/^v\d/i.test(tok)) return `V${tok.slice(1)}`;
+    if (/^[a-z]\d+(\.\d+)?[a-z]?$/i.test(tok)) {
+      const m = /^([a-z])(\d+.*)$/i.exec(tok);
+      if (m) {
+        const lead = m[1].toLowerCase();
+        return lead === 'o' || lead === 'r' ? lower : lead.toUpperCase() + m[2];
+      }
+    }
+    if (/^\d+(\.\d+)?[bkm]$/i.test(tok)) return tok.toUpperCase();
+    if (/^\d/.test(tok)) return tok;
+    return tok[0].toUpperCase() + tok.slice(1);
+  });
+  let out = pretty.join(' ');
+  if (free) out += ' (مجاني)';
+  return out || raw;
+}

@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 use url::Url;
+use zeroize::Zeroize;
 
 use crate::error::AiError;
 use crate::events::AiEvent;
@@ -31,6 +32,37 @@ const HEADERS_TIMEOUT: Duration = Duration::from_secs(90);
 const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const TEXT_FLUSH_MS: u64 = 40;
 const TEXT_FLUSH_CHARS: usize = 80;
+
+/// Hard limits on provider responses (defence against a misbehaving server
+/// exhausting memory). The API key is never forwarded through redirects.
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+const MAX_JSON_BODY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_MODELS_BODY_BYTES: usize = 4 * 1024 * 1024;
+const MAX_SSE_LINE_BYTES: usize = 1024 * 1024;
+const MAX_SSE_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+const MAX_MODELS: usize = 1000;
+const MAX_BASE_URL_CHARS: usize = 500;
+
+/// Read a response body while enforcing a hard byte limit.
+async fn read_text_limited(mut resp: Response, max: usize, label: &str) -> Result<String, AiError> {
+    if let Some(len) = resp.content_length() {
+        if len > max as u64 {
+            return Err(AiError::Protocol(format!("{label} أكبر من الحد المسموح.")));
+        }
+    }
+    let mut out: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| AiError::Network(e.to_string()))?
+    {
+        if out.len().saturating_add(chunk.len()) > max {
+            return Err(AiError::Protocol(format!("{label} أكبر من الحد المسموح.")));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
 
 /// A fully assembled tool call requested by the model.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -85,6 +117,11 @@ pub fn normalize_base_url(raw: &str) -> Result<String, AiError> {
             "أدخل عنوان خدمة المزوّد (Base URL).".into(),
         ));
     }
+    if s.chars().count() > MAX_BASE_URL_CHARS {
+        return Err(AiError::InvalidConfig(
+            "عنوان الخدمة أطول من الحد المسموح.".into(),
+        ));
+    }
     for suffix in ["/chat/completions", "/models"] {
         if let Some(stripped) = s.strip_suffix(suffix) {
             s = stripped.trim_end_matches('/').to_string();
@@ -99,6 +136,11 @@ pub fn normalize_base_url(raw: &str) -> Result<String, AiError> {
     if host.is_empty() {
         return Err(AiError::InvalidConfig(
             "عنوان الخدمة يجب أن يحتوي على اسم النطاق.".into(),
+        ));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(AiError::InvalidConfig(
+            "عنوان الخدمة يجب ألا يحتوي على اسم مستخدم أو كلمة مرور.".into(),
         ));
     }
     if scheme != "https" && !(scheme == "http" && is_local) {
@@ -150,6 +192,9 @@ impl AiClient {
         format!("{}/{}", self.base_url, path)
     }
 
+    // The API key lives in memory only for the lifetime of the client and is
+    // wiped when the client is dropped.
+
     async fn send_with_timeout(
         &self,
         fut: impl std::future::Future<Output = Result<Response, reqwest::Error>>,
@@ -166,7 +211,9 @@ impl AiClient {
 
     async fn map_error(resp: Response) -> AiError {
         let status = resp.status().as_u16();
-        let text = resp.text().await.unwrap_or_default();
+        let text = read_text_limited(resp, MAX_ERROR_BODY_BYTES, "رسالة الخطأ من المزوّد")
+            .await
+            .unwrap_or_default();
         let msg = extract_error_message(&text);
         match status {
             401 | 403 => AiError::Unauthorized,
@@ -204,9 +251,8 @@ impl AiClient {
         if !resp.status().is_success() {
             return Err(Self::map_error(resp).await);
         }
-        let value: Value = resp
-            .json()
-            .await
+        let text = read_text_limited(resp, MAX_MODELS_BODY_BYTES, "قائمة الموديلات").await?;
+        let value: Value = serde_json::from_str(&text)
             .map_err(|e| AiError::Protocol(format!("قائمة الموديلات غير صالحة: {e}")))?;
         let mut models: Vec<String> = Vec::new();
         let array = value
@@ -231,6 +277,7 @@ impl AiClient {
         }
         models.sort();
         models.dedup();
+        models.truncate(MAX_MODELS);
         Ok(models)
     }
 
@@ -344,10 +391,14 @@ impl AiClient {
             .to_ascii_lowercase();
 
         if !req.stream || !content_type.contains("text/event-stream") {
-            let text = match tokio::time::timeout(STREAM_IDLE_TIMEOUT, resp.text()).await {
+            let text = match tokio::time::timeout(
+                STREAM_IDLE_TIMEOUT,
+                read_text_limited(resp, MAX_JSON_BODY_BYTES, "استجابة المزوّد"),
+            )
+            .await
+            {
                 Err(_) => return Err(AiError::Network("انتهت مهلة انتظار استجابة المزوّد.".into())),
-                Ok(Err(e)) => return Err(AiError::Network(e.to_string())),
-                Ok(Ok(t)) => t,
+                Ok(r) => r?,
             };
             if content_type.contains("text/event-stream") || text.trim_start().starts_with("data:")
             {
@@ -362,6 +413,7 @@ impl AiClient {
         let mut acc = StreamAccumulator::new();
         let mut stream = resp.bytes_stream();
         let mut buf: Vec<u8> = Vec::new();
+        let mut total: usize = 0;
         let mut done = false;
 
         while !done {
@@ -377,6 +429,12 @@ impl AiClient {
             };
             let Some(chunk) = next else { break };
             let chunk = chunk.map_err(|e| AiError::Network(e.to_string()))?;
+            total = total.saturating_add(chunk.len());
+            if total > MAX_SSE_TOTAL_BYTES {
+                return Err(AiError::Protocol(
+                    "استجابة المزوّد أكبر من الحد المسموح.".into(),
+                ));
+            }
             buf.extend_from_slice(&chunk);
 
             while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
@@ -389,6 +447,11 @@ impl AiClient {
                         break;
                     }
                 }
+            }
+            if buf.len() > MAX_SSE_LINE_BYTES {
+                return Err(AiError::Protocol(
+                    "سطر استجابة المزوّد أطول من الحد المسموح.".into(),
+                ));
             }
         }
         // Leftover without trailing newline.
@@ -489,6 +552,12 @@ impl AiClient {
             tool_calls,
             finish_reason,
         })
+    }
+}
+
+impl Drop for AiClient {
+    fn drop(&mut self) {
+        self.api_key.zeroize();
     }
 }
 

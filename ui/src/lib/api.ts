@@ -1,4 +1,8 @@
 // Typed wrappers around Tauri commands and events.
+//
+// In development only, a `?mock=1` query parameter switches every call to the
+// in-memory mock backend (`mock.ts`) so the UI can be rendered and inspected
+// in a normal browser without touching the user's data or opening a window.
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -40,12 +44,42 @@ export function toApiError(e: unknown): ApiError {
   return new ApiError('error', 'حدث خطأ غير متوقع.');
 }
 
+let mockEnabled = false;
+
+/** Enable the development-only in-memory backend. */
+export function enableMockMode(): void {
+  mockEnabled = true;
+}
+
+export function isMockMode(): boolean {
+  return mockEnabled;
+}
+
+/**
+ * Load the development-only mock backend. The specifier is intentionally
+ * hidden from the bundler so it is never emitted into production builds; the
+ * returned type still comes from the real module.
+ */
+export async function mockModule(): Promise<typeof import('./mock')> {
+  const spec = './mock.ts';
+  return (await import(/* @vite-ignore */ spec)) as typeof import('./mock');
+}
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (import.meta.env.DEV && mockEnabled) {
+    const mock = await mockModule();
+    return mock.mockInvoke<T>(cmd, args ?? {});
+  }
   try {
     return await invoke<T>(cmd, args);
   } catch (e) {
     throw toApiError(e);
   }
+}
+
+function subscribe<T>(event: string, cb: (ev: T) => void): Promise<UnlistenFn> {
+  if (import.meta.env.DEV && mockEnabled) return Promise.resolve(() => {});
+  return listen<T>(event, (e) => cb(e.payload));
 }
 
 export const api = {
@@ -54,6 +88,7 @@ export const api = {
   getCached: () => call<CachedData>('get_cached'),
   login: (studentId: string, password: string) =>
     call<LoginResult>('login', { studentId, password }),
+  loginSaved: (accountId: string) => call<LoginResult>('login_saved', { accountId }),
   syncNow: () => call<SyncReport | null>('sync_now'),
   logout: () => call<void>('logout'),
   listAccounts: () => call<AccountRecord[]>('list_accounts'),
@@ -93,13 +128,13 @@ export const api = {
 };
 
 export function onSyncEvent(cb: (ev: SyncEvent) => void): Promise<UnlistenFn> {
-  return listen<SyncEvent>('sync-event', (e) => cb(e.payload));
+  return subscribe<SyncEvent>('sync-event', cb);
 }
 
 export function onAssistantEvent(cb: (ev: TurnEvent) => void): Promise<UnlistenFn> {
-  return listen<TurnEvent>('assistant-event', (e) => cb(e.payload));
+  return subscribe<TurnEvent>('assistant-event', cb);
 }
 
 export function onNavigateEvent(cb: (ev: NavigateEvent) => void): Promise<UnlistenFn> {
-  return listen<NavigateEvent>('navigate', (e) => cb(e.payload));
+  return subscribe<NavigateEvent>('navigate', cb);
 }
