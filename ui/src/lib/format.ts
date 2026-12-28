@@ -169,6 +169,73 @@ export function splitLines(text: string | null | undefined): string[] {
     .filter((line) => line.length > 0);
 }
 
+/**
+ * Dashboard text panels arrive as concatenated portal text
+ * (`0%المنجزة: 0 من 21المتاحة للتنزيل: 10 | غير المتاحة: 11`). Split them into
+ * readable lines for display and PDF output.
+ */
+export function formatPanelLines(text: string | null | undefined): string[] {
+  let s = (text ?? '').trim();
+  if (!s) return [];
+  s = s.replace(/\s*\|\s*/g, '\n');
+  s = s.replace(/(?=(?:خريف|ربيع|صيف)\s+\d{4}\/\d{2})/g, '\n');
+  s = s.replace(
+    /(?=(?:غير المتاحة|(?<!غير )المتاحة للتنزيل|(?<!غير )المتاحة:|المنجزة:|المقررات المتبقية:|المتبقية:))/g,
+    '\n',
+  );
+  return s
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+export type PlanStateKey = 'done' | 'open' | 'pending' | 'other';
+
+/** Normalise the portal's plan row state (`done` / `open` / `pending`). */
+export function planStateKey(state: string | null | undefined): PlanStateKey {
+  const s = (state ?? '').trim().toLowerCase();
+  if (s === 'done' || /(منجز|مكتمل|مجتاز|ناجح)/.test(s)) return 'done';
+  if (s === 'open' || /(متاح|متوفر)/.test(s)) return 'open';
+  if (s === 'pending' || /(غير متاح|مغلق|ممنوع|يتطلب)/.test(s)) return 'pending';
+  return 'other';
+}
+
+export function planStateLabel(state: string | null | undefined): string {
+  const k = planStateKey(state);
+  if (k === 'done') return 'منجز';
+  if (k === 'open') return 'متاح';
+  if (k === 'pending') return 'غير متاح';
+  return (state ?? '').trim() || '—';
+}
+
+export interface PlanAvailability {
+  /** Arabic label to display. */
+  text: string;
+  /** Prerequisite course name when the portal marks the row with `*`. */
+  requires: string | null;
+  open: boolean;
+}
+
+/** Format the plan's availability cell (`متاح`, `*-رياضـة I`, ...). */
+export function planAvailability(item: {
+  availability?: string | null;
+  state?: string | null;
+}): PlanAvailability {
+  const raw = (item.availability ?? '').trim();
+  const cleaned = raw
+    .replace(/^\*+\s*[-–—]?\s*/, '')
+    .replace(/^[-–—]\s*/, '')
+    .trim();
+  if (raw.includes('*') && cleaned) {
+    return { text: `يتطلب: ${cleaned}`, requires: cleaned, open: false };
+  }
+  const k = planStateKey(item.state);
+  if (k === 'open' || /متاح|متوفر/.test(raw)) {
+    return { text: raw || 'متاح', requires: null, open: true };
+  }
+  return { text: raw || '—', requires: null, open: false };
+}
+
 /** Arabic-tolerant normalisation (mirrors `normalize_ar` in cit-ai). */
 export function normalizeAr(input: string): string {
   return input

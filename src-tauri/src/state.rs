@@ -24,4 +24,6 @@ pub struct AppState {
     /// Serialises portal syncs (login, startup refresh, manual sync, AI sync tool).
     pub sync_lock: Arc<AsyncMutex<()>>,
     pub active_turn: Mutex<Option<ActiveTurn>>,
+    /// Token + notifier for the hidden print window currently rendering a PDF.
+    pub print_ready: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
 }

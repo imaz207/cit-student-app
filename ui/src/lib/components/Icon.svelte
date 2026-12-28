@@ -106,6 +106,8 @@
     <path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" />
   {:else if name === 'expand'}
     <path d="M15 3h6v6" /><path d="M9 21H3v-6" /><path d="M21 3l-7 7" /><path d="M3 21l7-7" />
+  {:else if name === 'printer'}
+    <path d="M6 9V3h12v6" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="7" rx="1.5" />
   {:else}
     <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16h.01" />
   {/if}

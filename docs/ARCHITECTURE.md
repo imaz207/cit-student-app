@@ -93,6 +93,15 @@
 
 - **الحساب**: `bootstrap` (يعيد `accountId` + `cached` دون شبكة)، `get_cached`، `login(studentId, password)` (يستخدم قفل المزامنة ويبث `sync-event`)، `login_saved(accountId)` (دخول بضغطة واحدة لحساب محفوظ عبر كلمة المرور في مخزن النظام؛ يتحقق من صيغة `acc_` + 16 hex)، `sync_now`، `logout`، `list_accounts`، `forget_account(accountId)`.
 - **المساعد**: `assistant_state` → `{ settings, hasApiKey, presets }`، `assistant_save_settings`، `assistant_save_api_key` / `assistant_delete_api_key` / `assistant_has_api_key` (تعيد `bool` فقط)، `assistant_test_connection`، `assistant_list_models`، `assistant_list_conversations`، `assistant_conversation_messages` (مع فحص ملكية الحساب)، `assistant_rename_conversation`، `assistant_delete_conversation`، `assistant_active_turn`، `assistant_send`، `assistant_cancel`.
+- **PDF**: `export_pdf(section)` → `{ path, fileName, section }`، `print_ready(token)` (يستدعيه مستند الطباعة داخل النافذة المخفية)، `open_exported_file(path)` (يفتح PDF داخل `Documents\CIT Student` فقط بعد التحقق من المسار).
+
+### تصدير PDF (`src-tauri/src/pdf.rs` + `ui/src/lib/components/PrintDoc.svelte`)
+
+1. `export_pdf` يتحقق من الحساب والقسم، ينشئ `token` و`oneshot` في `AppState.print_ready`، ويفتح نافذة **مخفية** (`visible(false)`, `skip_taskbar`, بلا إطارات) بعنوان `print-<8hex>` على `WebviewUrl::App("index.html?print=<section>&token=<token>")`.
+2. في نافذة الطباعة يرى `App.svelte` معامل `print` فيعرض `PrintDoc` فقط (بدون `app.init` ولا واجهة التطبيق)؛ يجلب البيانات عبر `get_cached`، ينتظر الخطوط والصور، ثم ينادي `print_ready(token)`.
+3. عند استلام الإشارة يستدعي Rust `WebView2 PrintToPdf` عبر `with_webview` مع `ICoreWebView2Environment6::CreatePrintSettings` (A4، عمودي؛ أفقي للجدول، هوامش مناسبة، طباعة الخلفيات، بلا ترويسة/تذييل المتصفح) ويكتب الملف في `Documents\CIT Student` باسم عربي مفيد مع تفادي التكرار (`(2)`…)، ثم يغلق النافذة ويعيد المسار.
+4. `PrintDoc.svelte` مستند مستقل بهوية التطبيق: ترويسة (الشعار + اسم الكلية + عنوان المستند + الفصل)، شريط بيانات الطالب (مع الصورة إن كانت مفعّلة)، محتوى كامل لكل قسم (الملخص والمؤشرات والغياب والبيانات الشخصية، جدول أسبوعي أفقي، الامتحانات، كل المقررات مع الحضور وأعمال الفصل والمحاضرات، كشف الدرجات بكل الفصول، الخطة بحالات عربية، الرسائل، النتيجة/سبب الحجب)، وتذييل.
+5. `PdfResultDialog.svelte` يعرض نجاح العملية واسم الملف والمسار مع زر «فتح الملف» (`explorer.exe` على الملف بعد التحقق أنه PDF داخل مجلد التصدير).
 - `assistant_send`: يتحقق من عدم وجود دور نشط، ينشئ `turnId` و`CancellationToken`، يشغّل `run_turn` في مهمة خلفية تحوّل أحداث `mpsc` إلى `assistant-event` بصيغة `{ turnId, event }`، ثم يحرّر الدور النشط.
 
 ### الأحداث (Rust ← الواجهة)
@@ -108,8 +117,9 @@
 - كلمة المرور ومفتاح API **لا يعودان للواجهة أبداً**؛ الواجهة ترى `hasApiKey: bool` فقط.
 - CSP: `default-src 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost` — لا سكربتات أو أنماط خارجية، ولا اتصال شبكة من الواجهة (كل الشبكة في Rust).
 - `freezePrototype: true` و`dangerousDisableAssetCspModification: false` في `tauri.conf.json`.
-- صلاحية واحدة (`core:default`)؛ لا وصول لنظام الملفات أو الصدفة من الواجهة.
+- صلاحية واحدة (`core:default`) للنافذة الرئيسية ونوافذ الطباعة المخفية (`print-*`)؛ لا وصول لنظام الملفات أو الصدفة من الواجهة.
 - تحقق من المدخلات في الأوامر: حدود رقم القيد/كلمة المرور/نص الرسالة، مفتاح API سطر واحد ≤ 4096 بايت، وصيغة `account_id` قبل `login_saved`/`forget_account`.
+- `open_exported_file` لا يفتح إلا ملف PDF موجوداً فعلياً (بعد `canonicalize`) داخل `Documents\CIT Student`.
 - صورة الطالب تُعرض كـ `data:` URL من الذاكرة المحلية فقط.
 
 ### التقوية الأمنية (م4)
@@ -129,7 +139,9 @@
 - `src/lib/stores/assistant.svelte.ts`: الإعدادات والمحادثات والخط الزمني (`user | assistant | tool | error`)، وتحويل صفوف التخزين إلى خط زمني (`messagesToTimeline`)، ومخفّض أحداث البث (`handleEvent`).
 - `src/lib/format.ts`: تنسيق التواريخ/الأرقام العربية و`modelDisplayName(id)` لعرض أسماء الموديلات بشكل مقروء (مثل `deepseek-v4.1-flash:free` → «DeepSeek V4.1 Flash (مجاني)»).
 - `src/App.svelte`: الهيكل (شريط جانبي RTL + شريط علوي + محتوى + زر/نافذة المساعد العائمة)؛ عند الإقلاع `bootstrap` ثم مزامنة خلفية إن وُجد حساب.
-- الشاشات: `Login` (مع حسابات محفوظة قابلة للضغط للدخول الفوري), `Dashboard`, `Timetable` (الأيام عموداً يميناً والأوقات صفاً علوياً), `Exams`, `Courses` (قائمة/تفاصيل + تبويبات محاضرات/حضور/أعمال الفصل + تركيز المقرر من المساعد)، `Transcript`, `Plan`, `Contact`, `Result`, `Assistant` (يدعم وضعاً كاملاً ووضعاً مدمجاً للنافذة العائمة مع قائمة محادثات منسدلة), `AssistantWidget` (الزر العائم أسفل يسار الشاشة + النافذة الصغيرة), `Settings` (الحساب، المظهر + إظهار الصورة، المساعد بمُحدِّد مزوّد ومُنتقي موديل بالأسماء المعروضة، الخصوصية).
+- الشاشات: `Login` (مع حسابات محفوظة قابلة للضغط للدخول الفوري), `Dashboard`, `Timetable` (الأيام عموداً يميناً والأوقات صفاً علوياً), `Exams`, `Courses` (قائمة/تفاصيل + تبويبات محاضرات/حضور/أعمال الفصل + تركيز المقرر من المساعد)، `Transcript`, `Plan` (تصفية الكل/متاح/غير متاح/منجز + حالات عربية + متطلب سابق للمقررات المغلقة), `Contact`, `Result`, `Assistant` (يدعم وضعاً كاملاً ووضعاً مدمجاً للنافذة العائمة مع قائمة محادثات منسدلة), `AssistantWidget` (الزر العائم أسفل يسار الشاشة + النافذة الصغيرة **القابلة للتحجيم** من الأعلى/اليمين/الزاوية عبر Pointer Events مع حفظ الحجم في `localStorage['cit.chatSize']`), `Settings` (الحساب، المظهر + إظهار الصورة، المساعد بمُحدِّد مزوّد ومُنتقي موديل بالأسماء المعروضة، الخصوصية), `PrintDoc` + `PdfResultDialog` (مستند الطباعة ونافذة نجاح التصدير).
+- `Topbar.svelte`: زر «حفظ PDF» بجانب عنوان الشاشة للشاشات المدعومة (حالة تحميل أثناء الإنشاء).
+- الحركات: انتقال `view-in` خفيف عند تغيير الشاشة (عبر `{#key app.screen}`)، `pop-in` للنافذة العائمة، حركة بطاقات المؤشرات عند المرور، واحترام `prefers-reduced-motion`.
 - الأمان في العرض: `renderMarkdown` يهرّب HTML أولاً ثم يبني Markdown محدوداً (لا روابط قابلة للنقر)، ولا تُستخدم أي موارد خارجية؛ خط Tajawal والأيقونات محلية.
 - كل الشاشات تعمل بوضعين فاتح/داكن (متغيّرات CSS في `app.css`: `--hero-*` للبطاقات المميزة، `--side-*` للشريط الجانبي، `--login-*`، `--toast-*`)؛ الوضع الفاتح فاتح بالكامل (شريط جانبي فاتح وبطاقات دافئة) والداكن رمادي داكن بهوية برتقالية.
 

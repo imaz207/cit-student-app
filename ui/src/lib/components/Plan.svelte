@@ -1,12 +1,23 @@
 <script lang="ts">
   import { app } from '../stores/app.svelte';
-  import { clampPercent, fmtNum, fmtText, normalizeAr } from '../format';
+  import {
+    clampPercent,
+    fmtNum,
+    fmtText,
+    normalizeAr,
+    planAvailability,
+    planStateKey,
+    planStateLabel,
+  } from '../format';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
+
+  type Filter = 'all' | 'done' | 'open' | 'pending';
 
   const data = $derived(app.cached?.plan ?? null);
   const items = $derived(data?.items ?? []);
   let query = $state('');
+  let filter = $state<Filter>('all');
 
   const emptyMessage = $derived(
     app.syncRunning
@@ -17,23 +28,46 @@
         ),
   );
 
-  const filtered = $derived.by(() => {
-    const q = normalizeAr(query);
-    if (!q) return items;
-    return items.filter(
-      (it) =>
-        normalizeAr(it.name).includes(q) ||
-        normalizeAr(it.code).includes(q) ||
-        it.code.toLowerCase().includes(q),
-    );
+  const counts = $derived.by(() => {
+    const c = { all: items.length, done: 0, open: 0, pending: 0, other: 0 };
+    for (const it of items) {
+      const k = planStateKey(it.state);
+      if (k === 'done') c.done++;
+      else if (k === 'open') c.open++;
+      else if (k === 'pending') c.pending++;
+      else c.other++;
+    }
+    return c;
   });
 
-  function stateTone(state: string | null): 'success' | 'danger' | 'warn' | 'neutral' {
-    const s = (state ?? '').trim();
-    if (!s) return 'neutral';
-    if (/(مكتمل|مجتاز|ناجح|تم\b)/.test(s)) return 'success';
-    if (/(غير|راسب|متعثر|متبقي|متبق)/.test(s)) return 'danger';
-    if (/(قيد|جار|حال|مسجل)/.test(s)) return 'warn';
+  const filterTabs = $derived<{ key: Filter; label: string; count: number }[]>([
+    { key: 'all', label: 'الكل', count: counts.all },
+    { key: 'open', label: 'متاح', count: counts.open },
+    { key: 'pending', label: 'غير متاح', count: counts.pending },
+    { key: 'done', label: 'منجز', count: counts.done },
+  ]);
+
+  const filtered = $derived.by(() => {
+    const q = normalizeAr(query);
+    return items.filter((it) => {
+      const k = planStateKey(it.state);
+      if (filter !== 'all' && k !== filter) return false;
+      if (!q) return true;
+      const avail = planAvailability(it);
+      return (
+        normalizeAr(it.name).includes(q) ||
+        normalizeAr(it.code).includes(q) ||
+        it.code.toLowerCase().includes(q) ||
+        normalizeAr(avail.text).includes(q)
+      );
+    });
+  });
+
+  function toneOf(state: string | null): 'success' | 'accent' | 'warn' | 'neutral' {
+    const k = planStateKey(state);
+    if (k === 'done') return 'success';
+    if (k === 'open') return 'accent';
+    if (k === 'pending') return 'warn';
     return 'neutral';
   }
 </script>
@@ -141,7 +175,7 @@
           <Icon name="book" size={18} /> مقررات الخطة
           <span class="chip">{items.length}</span>
         </div>
-        {#if items.length > 10}
+        {#if items.length > 5}
           <div class="plan-search">
             <span class="search-ic"><Icon name="search" size={15} /></span>
             <input
@@ -157,55 +191,97 @@
 
       {#if items.length === 0}
         <EmptyState compact icon="map" title="لا توجد مقررات في الخطة" message="لم تُدرج أي مقررات ضمن الخطة الدراسية." />
-      {:else if filtered.length === 0}
-        <EmptyState compact icon="search" title="لا توجد نتائج" message="لا يوجد مقرر في الخطة يطابق بحثك." />
       {:else}
-        <div class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>الرمز</th>
-                <th>المقرر</th>
-                <th>الإتمام</th>
-                <th>الإتاحة</th>
-                <th>الحالة</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each filtered as it (it.index + '-' + it.code)}
-                {let tone = $derived(stateTone(it.state))}
-                <tr>
-                  <td class="cell-num muted">{it.index}</td>
-                  <td class="cell-num ltr">{fmtText(it.code)}</td>
-                  <td>
-                    <div class="strong">{fmtText(it.name)}</div>
-                    {#if it.links.length > 0}
-                      <div class="plan-links">
-                        {#each it.links as l, li (li)}
-                          <span class="plan-link" title={l.href}>{l.text}</span>
-                        {/each}
-                      </div>
-                    {/if}
-                  </td>
-                  <td>{fmtText(it.completion)}</td>
-                  <td>{fmtText(it.availability)}</td>
-                  <td>
-                    {#if it.state}
-                      <span
-                        class={{ chip: true, 'chip-success': tone === 'success', 'chip-danger': tone === 'danger', 'chip-warn': tone === 'warn' }}
-                      >
-                        {it.state}
-                      </span>
-                    {:else}
-                      <span class="faint">—</span>
-                    {/if}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
+        <div class="plan-tools">
+          <div class="plan-filters" role="tablist" aria-label="تصفية مقررات الخطة">
+            {#each filterTabs as t (t.key)}
+              <button
+                type="button"
+                class={{ 'filter-btn': true, active: filter === t.key }}
+                role="tab"
+                aria-selected={filter === t.key}
+                onclick={() => (filter = t.key)}
+              >
+                {t.label}
+                <span class="filter-count">{t.count}</span>
+              </button>
+            {/each}
+          </div>
+          {#if counts.pending > 0}
+            <p class="plan-hint">
+              <Icon name="lock" size={14} />
+              المقررات «غير المتاحة» تتطلب اجتياز متطلب سابق مبين بجانبها.
+            </p>
+          {/if}
         </div>
+
+        {#if filtered.length === 0}
+          <EmptyState
+            compact
+            icon="search"
+            title="لا توجد نتائج"
+            message="لا يوجد مقرر في الخطة يطابق البحث أو التصفية الحالية."
+          />
+        {:else}
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>الرمز</th>
+                  <th>المقرر</th>
+                  <th>الإتمام</th>
+                  <th>الإتاحة</th>
+                  <th>الحالة</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each filtered as it (it.index + '-' + it.code)}
+                  {let tone = $derived(toneOf(it.state))}
+                  {let avail = $derived(planAvailability(it))}
+                  <tr class={{ 'is-locked': !!avail.requires }}>
+                    <td class="cell-num muted">{it.index}</td>
+                    <td class="cell-num ltr">{fmtText(it.code)}</td>
+                    <td>
+                      <div class="strong">{fmtText(it.name)}</div>
+                      {#if it.links.length > 0}
+                        <div class="plan-links">
+                          {#each it.links as l, li (li)}
+                            <span class="plan-link" title={l.href}>{l.text}</span>
+                          {/each}
+                        </div>
+                      {/if}
+                    </td>
+                    <td>{fmtText(it.completion)}</td>
+                    <td>
+                      {#if avail.requires}
+                        <span class="req-chip" title="متطلب سابق: {avail.requires}">
+                          <Icon name="lock" size={13} />
+                          <span>{avail.text}</span>
+                        </span>
+                      {:else if avail.open}
+                        <span class="avail-open"><Icon name="check" size={13} /> {avail.text}</span>
+                      {:else}
+                        <span class="muted">{avail.text}</span>
+                      {/if}
+                    </td>
+                    <td>
+                      {#if it.state}
+                        <span
+                          class={{ chip: true, 'chip-success': tone === 'success', 'chip-accent': tone === 'accent', 'chip-warn': tone === 'warn' }}
+                        >
+                          {planStateLabel(it.state)}
+                        </span>
+                      {:else}
+                        <span class="faint">—</span>
+                      {/if}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
       {/if}
     </div>
   {/if}
@@ -323,6 +399,101 @@
     gap: 6px 18px;
     font-size: 12.5px;
     color: var(--hero-muted);
+  }
+
+  .plan-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .plan-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .filter-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      color 0.15s ease;
+  }
+  .filter-btn:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+  .filter-btn.active {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--accent);
+  }
+  .filter-count {
+    min-width: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--bg-soft);
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.7;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .filter-btn.active .filter-count {
+    background: var(--accent-soft-2);
+    color: var(--accent);
+  }
+  .plan-hint {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--text-muted);
+  }
+  .plan-hint :global(.icon) {
+    flex: none;
+    margin-top: 3px;
+    color: var(--warn);
+  }
+  .req-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border-radius: 9px;
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.7;
+    white-space: normal;
+  }
+  .req-chip :global(.icon) {
+    flex: none;
+  }
+  .avail-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--success);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  tr.is-locked td {
+    background: color-mix(in srgb, var(--bg-soft) 45%, transparent);
   }
 
   .plan-search {

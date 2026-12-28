@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from '../stores/app.svelte';
-  import { fmtNum, fmtText, initials, splitLines } from '../format';
+  import { fmtNum, fmtText, formatPanelLines, initials } from '../format';
   import type { Dashboard as DashboardModel, DashboardMetrics, Metric } from '../types';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
@@ -46,7 +46,7 @@
 
   const panelItems = $derived(
     (data?.panels ?? [])
-      .map((p) => ({ title: p.title, lines: splitLines(p.text) }))
+      .map((p) => ({ title: p.title, lines: formatPanelLines(p.text) }))
       .filter((p) => p.lines.length > 0 || p.title.trim().length > 0),
   );
 

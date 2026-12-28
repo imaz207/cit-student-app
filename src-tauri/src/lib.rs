@@ -5,8 +5,9 @@
 
 mod backend;
 mod commands;
-mod error;
-mod state;
+pub mod error;
+pub mod pdf;
+pub mod state;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -45,6 +46,7 @@ pub fn run() {
                 assistant,
                 sync_lock: Arc::new(tokio::sync::Mutex::new(())),
                 active_turn: Mutex::new(None),
+                print_ready: Mutex::new(None),
             });
             Ok(())
         })
@@ -71,6 +73,9 @@ pub fn run() {
             commands::assistant_active_turn,
             commands::assistant_send,
             commands::assistant_cancel,
+            pdf::export_pdf,
+            pdf::print_ready,
+            pdf::open_exported_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CIT Student app");

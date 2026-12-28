@@ -18,6 +18,7 @@ import {
   type CachedData,
   type LoginResult,
   type NavigateEvent,
+  type PdfResult,
   type SectionKey,
   type SectionOutcome,
   type SyncEvent,
@@ -84,6 +85,18 @@ export interface TimetableFocus {
 const THEME_KEY = 'cit.theme';
 const PHOTO_KEY = 'cit.showPhoto';
 
+/** Screens that have a designed PDF export. */
+export const PRINTABLE_SCREENS = new Set<string>([
+  'dashboard',
+  'timetable',
+  'exams',
+  'courses',
+  'transcript',
+  'plan',
+  'contact',
+  'result',
+]);
+
 class AppStore {
   booted = $state(false);
   accountId = $state<string | null>(null);
@@ -96,6 +109,10 @@ class AppStore {
   // Floating assistant widget (bottom-left dock).
   chatOpen = $state(false);
   chatReturnScreen: Screen = 'dashboard';
+
+  // PDF export state.
+  pdfBusy = $state(false);
+  pdfResult = $state<PdfResult | null>(null);
 
   toasts = $state<Toast[]>([]);
 
@@ -326,6 +343,34 @@ class AppStore {
     this.screen = this.chatReturnScreen === 'chat' ? 'dashboard' : this.chatReturnScreen;
     this.chatOpen = true;
     void assistant.refreshConversations();
+  }
+
+  // ------------------------------------------------------------------ PDF
+
+  /** Export the current screen as a branded PDF file. */
+  async exportPdf(): Promise<void> {
+    const section = this.screen;
+    if (this.pdfBusy || !PRINTABLE_SCREENS.has(section)) return;
+    this.pdfBusy = true;
+    try {
+      const res = await api.exportPdf(section);
+      this.pdfResult = res;
+    } catch (e) {
+      this.toast('error', toApiError(e).message, 6500);
+    } finally {
+      this.pdfBusy = false;
+    }
+  }
+
+  async openPdfResult(): Promise<void> {
+    const res = this.pdfResult;
+    if (!res) return;
+    try {
+      await api.openExportedFile(res.path);
+      this.pdfResult = null;
+    } catch (e) {
+      this.toast('error', toApiError(e).message, 6000);
+    }
   }
 
   handleNavigate(ev: NavigateEvent): void {

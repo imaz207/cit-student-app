@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { app, SCREEN_TITLES } from '../stores/app.svelte';
+  import { app, SCREEN_TITLES, PRINTABLE_SCREENS } from '../stores/app.svelte';
   import { SECTION_LABELS, formatRelativeShort, formatClock } from '../format';
   import Icon from './Icon.svelte';
+
+  const printable = $derived(PRINTABLE_SCREENS.has(app.screen));
 
   const syncText = $derived.by(() => {
     if (app.syncRunning) {
@@ -24,6 +26,22 @@
     <h1>{SCREEN_TITLES[app.screen]}</h1>
     {#if showTerm}
       <span class="chip chip-accent">{app.term}</span>
+    {/if}
+    {#if printable}
+      <button
+        type="button"
+        class="btn btn-outline btn-sm print-btn"
+        onclick={() => app.exportPdf()}
+        disabled={app.pdfBusy}
+        title="حفظ هذه الشاشة كملف PDF مصمم"
+      >
+        {#if app.pdfBusy}
+          <span class="spinner spinner-sm"></span>
+        {:else}
+          <Icon name="printer" size={15} />
+        {/if}
+        <span class="print-label">{app.pdfBusy ? 'جارٍ إنشاء PDF…' : 'حفظ PDF'}</span>
+      </button>
     {/if}
   </div>
 
@@ -97,6 +115,18 @@
   .tb-title .chip {
     flex: none;
   }
+  .print-btn {
+    flex: none;
+    margin-inline-start: 2px;
+    height: 32px;
+    gap: 6px;
+    color: var(--text);
+  }
+  .print-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
   .tb-actions {
     display: flex;
     align-items: center;
@@ -153,6 +183,15 @@
     }
     .sync-chip {
       max-width: 250px;
+    }
+  }
+  @media (max-width: 1000px) {
+    .print-label {
+      display: none;
+    }
+    .print-btn {
+      width: 32px;
+      padding: 0;
     }
   }
   @media (max-width: 900px) {

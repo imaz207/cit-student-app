@@ -1,14 +1,152 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { app } from '../stores/app.svelte';
   import { assistant } from '../stores/assistant.svelte';
   import Assistant from './Assistant.svelte';
   import Icon from './Icon.svelte';
+
+  const SIZE_KEY = 'cit.chatSize';
+  const MIN_W = 330;
+  const MIN_H = 400;
+  const MAX_W = 760;
+  const MAX_H = 900;
+
+  type ResizeMode = 'top' | 'right' | 'corner';
+
+  let size = $state<{ w: number; h: number }>({ w: 392, h: 588 });
+  let resizing = $state(false);
+  let drag: { mode: ResizeMode; x: number; y: number; w: number; h: number } | null = null;
+
+  function clampW(w: number): number {
+    const max = Math.max(280, Math.min(MAX_W, window.innerWidth - 40));
+    return Math.round(Math.min(max, Math.max(MIN_W, w)));
+  }
+
+  function clampH(h: number): number {
+    const max = Math.max(320, Math.min(MAX_H, window.innerHeight - 108));
+    return Math.round(Math.min(max, Math.max(MIN_H, h)));
+  }
+
+  function readSize(): { w: number; h: number } {
+    try {
+      const raw = localStorage.getItem(SIZE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { w?: unknown; h?: unknown };
+        const w = Number(parsed.w);
+        const h = Number(parsed.h);
+        if (Number.isFinite(w) && Number.isFinite(h)) return { w: clampW(w), h: clampH(h) };
+      }
+    } catch {
+      /* ignore corrupted storage */
+    }
+    return { w: clampW(392), h: clampH(588) };
+  }
+
+  onMount(() => {
+    size = readSize();
+    const onWinResize = (): void => {
+      size = { w: clampW(size.w), h: clampH(size.h) };
+    };
+    window.addEventListener('resize', onWinResize);
+    return () => {
+      window.removeEventListener('resize', onWinResize);
+      stopDrag();
+    };
+  });
+
+  function startResize(mode: ResizeMode, e: PointerEvent): void {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = e.currentTarget as HTMLElement;
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    drag = { mode, x: e.clientX, y: e.clientY, w: size.w, h: size.h };
+    resizing = true;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', stopDrag);
+    window.addEventListener('pointercancel', stopDrag);
+  }
+
+  function onMove(e: PointerEvent): void {
+    if (!drag) return;
+    let w = drag.w;
+    let h = drag.h;
+    if (drag.mode === 'right' || drag.mode === 'corner') w = clampW(drag.w + (e.clientX - drag.x));
+    if (drag.mode === 'top' || drag.mode === 'corner') h = clampH(drag.h - (e.clientY - drag.y));
+    size = { w, h };
+  }
+
+  function stopDrag(): void {
+    if (!drag) return;
+    const mode = drag.mode;
+    drag = null;
+    resizing = false;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', stopDrag);
+    window.removeEventListener('pointercancel', stopDrag);
+    if (mode) {
+      try {
+        localStorage.setItem(SIZE_KEY, JSON.stringify(size));
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  // Keep the cursor consistent and avoid text selection while resizing.
+  $effect(() => {
+    const body = document.body;
+    if (!resizing) {
+      body.classList.remove('chat-resizing');
+      body.style.removeProperty('cursor');
+      return;
+    }
+    body.classList.add('chat-resizing');
+    body.style.cursor = drag?.mode === 'top' ? 'ns-resize' : drag?.mode === 'right' ? 'ew-resize' : 'nesw-resize';
+    return () => {
+      body.classList.remove('chat-resizing');
+      body.style.removeProperty('cursor');
+    };
+  });
 </script>
 
 {#if app.hasAccount && app.screen !== 'chat'}
-  <div class="assistant-dock">
+  <div class={{ 'assistant-dock': true, resizing }}>
     {#if app.chatOpen}
-      <div class="assistant-pop" role="dialog" aria-label="المساعد الذكي">
+      <div
+        class="assistant-pop"
+        role="dialog"
+        aria-label="المساعد الذكي"
+        style="width: {size.w}px; height: {size.h}px;"
+      >
+        <div
+          class="resize-grip grip-top"
+          onpointerdown={(e) => startResize('top', e)}
+          role="separator"
+          aria-label="تغيير ارتفاع النافذة"
+          aria-orientation="horizontal"
+        ></div>
+        <div
+          class="resize-grip grip-right"
+          onpointerdown={(e) => startResize('right', e)}
+          role="separator"
+          aria-label="تغيير عرض النافذة"
+          aria-orientation="vertical"
+        ></div>
+        <div
+          class="resize-grip grip-corner"
+          onpointerdown={(e) => startResize('corner', e)}
+          title="اسحب لتغيير حجم النافذة"
+          aria-hidden="true"
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <path d="M9 4 4 9M9 7.5 7.5 9" />
+          </svg>
+        </div>
         <Assistant compact />
       </div>
     {/if}
@@ -51,8 +189,9 @@
     pointer-events: auto;
   }
   .assistant-pop {
-    width: min(392px, calc(100vw - 40px));
-    height: min(588px, calc(100vh - 108px));
+    position: relative;
+    max-width: calc(100vw - 40px);
+    max-height: calc(100vh - 108px);
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
     border-radius: 20px;
@@ -60,8 +199,62 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    animation: pop-in 0.18s ease;
+    animation: pop-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+    transform-origin: bottom left;
   }
+  .assistant-pop > :global(.assistant) {
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* --------------------------------------------------------- resize grips */
+  .resize-grip {
+    position: absolute;
+    z-index: 20;
+    touch-action: none;
+  }
+  .grip-top {
+    top: 0;
+    left: 16px;
+    right: 18px;
+    height: 7px;
+    cursor: ns-resize;
+  }
+  .grip-right {
+    top: 16px;
+    bottom: 16px;
+    right: 0;
+    width: 7px;
+    cursor: ew-resize;
+  }
+  .grip-top:hover,
+  .grip-right:hover {
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
+    border-radius: 5px;
+  }
+  .grip-corner {
+    top: 1px;
+    right: 1px;
+    width: 17px;
+    height: 17px;
+    display: grid;
+    place-items: center;
+    cursor: nesw-resize;
+    color: var(--text-faint);
+    opacity: 0.55;
+    border-end-start-radius: 8px;
+    transition:
+      opacity 0.15s ease,
+      color 0.15s ease,
+      background-color 0.15s ease;
+  }
+  .assistant-pop:hover .grip-corner,
+  .grip-corner:hover {
+    opacity: 1;
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
   .chat-fab {
     position: relative;
     display: inline-flex;
@@ -82,10 +275,10 @@
       0 14px 30px -12px rgba(217, 82, 10, 0.7),
       0 2px 8px rgba(0, 0, 0, 0.12);
     transition:
-      transform 0.15s ease,
-      box-shadow 0.15s ease,
-      width 0.15s ease,
-      height 0.15s ease;
+      transform 0.16s ease,
+      box-shadow 0.16s ease,
+      width 0.16s ease,
+      height 0.16s ease;
   }
   .chat-fab:hover {
     transform: translateY(-2px);

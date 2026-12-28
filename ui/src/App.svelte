@@ -16,11 +16,20 @@
   import Assistant from './lib/components/Assistant.svelte';
   import AssistantWidget from './lib/components/AssistantWidget.svelte';
   import Settings from './lib/components/Settings.svelte';
+  import PrintDoc from './lib/components/PrintDoc.svelte';
+  import PdfResultDialog from './lib/components/PdfResultDialog.svelte';
+
+  // A hidden print window loads the app with `?print=<section>&token=...` and
+  // renders only the print document (see src-tauri/src/pdf.rs).
+  const query = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const printSection = query?.get('print') ?? null;
+  const printToken = query?.get('token') ?? '';
+  const printMode = printSection !== null;
 
   let contentEl = $state<HTMLElement | null>(null);
 
   onMount(() => {
-    void app.init();
+    if (!printMode) void app.init();
   });
 
   // Reset the scroll position whenever the visible screen changes.
@@ -31,7 +40,9 @@
   });
 </script>
 
-{#if !app.booted}
+{#if printMode}
+  <PrintDoc section={printSection!} token={printToken} />
+{:else if !app.booted}
   <div class="splash">
     <img class="splash-logo" src="/logo.png" alt="" />
     <div class="splash-title">تطبيق الطالب</div>
@@ -47,34 +58,41 @@
     <div class="main">
       <Topbar />
       <main class={{ content: true, 'content-chat': app.screen === 'chat' }} bind:this={contentEl}>
-        {#if app.screen === 'dashboard'}
-          <Dashboard />
-        {:else if app.screen === 'timetable'}
-          <Timetable />
-        {:else if app.screen === 'exams'}
-          <Exams />
-        {:else if app.screen === 'courses'}
-          <Courses />
-        {:else if app.screen === 'transcript'}
-          <Transcript />
-        {:else if app.screen === 'plan'}
-          <Plan />
-        {:else if app.screen === 'contact'}
-          <Contact />
-        {:else if app.screen === 'result'}
-          <ResultPage />
-        {:else if app.screen === 'chat'}
-          <Assistant />
-        {:else if app.screen === 'settings'}
-          <Settings />
-        {/if}
+        {#key app.screen}
+          <div class={{ 'screen-view': true, 'screen-view-chat': app.screen === 'chat' }}>
+            {#if app.screen === 'dashboard'}
+              <Dashboard />
+            {:else if app.screen === 'timetable'}
+              <Timetable />
+            {:else if app.screen === 'exams'}
+              <Exams />
+            {:else if app.screen === 'courses'}
+              <Courses />
+            {:else if app.screen === 'transcript'}
+              <Transcript />
+            {:else if app.screen === 'plan'}
+              <Plan />
+            {:else if app.screen === 'contact'}
+              <Contact />
+            {:else if app.screen === 'result'}
+              <ResultPage />
+            {:else if app.screen === 'chat'}
+              <Assistant />
+            {:else if app.screen === 'settings'}
+              <Settings />
+            {/if}
+          </div>
+        {/key}
       </main>
     </div>
     <AssistantWidget />
+    <PdfResultDialog />
   </div>
 {/if}
 
-<Toasts />
+{#if !printMode}
+  <Toasts />
+{/if}
 
 <style>
   .splash {
@@ -137,5 +155,30 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
+  }
+  .screen-view {
+    min-height: 100%;
+    animation: view-in 0.24s cubic-bezier(0.2, 0.75, 0.2, 1) both;
+  }
+  .screen-view-chat {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+  .screen-view-chat > :global(*) {
+    flex: 1;
+    min-height: 0;
+  }
+  @keyframes view-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
   }
 </style>

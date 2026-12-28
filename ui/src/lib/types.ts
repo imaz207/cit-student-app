@@ -447,3 +447,9 @@ export interface AppErrorShape {
   code: string;
   message: string;
 }
+
+export interface PdfResult {
+  path: string;
+  fileName: string;
+  section: string;
+}

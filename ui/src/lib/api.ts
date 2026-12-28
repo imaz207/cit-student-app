@@ -17,6 +17,7 @@ import type {
   Conversation,
   LoginResult,
   NavigateEvent,
+  PdfResult,
   SyncEvent,
   SyncReport,
   TurnEvent,
@@ -125,6 +126,11 @@ export const api = {
   assistantSend: (conversationId: string | null, text: string) =>
     call<void>('assistant_send', { conversationId, text }),
   assistantCancel: () => call<void>('assistant_cancel'),
+
+  // -------------------------------------------------------------------- pdf
+  exportPdf: (section: string) => call<PdfResult>('export_pdf', { section }),
+  printReady: (token: string) => call<void>('print_ready', { token }),
+  openExportedFile: (path: string) => call<void>('open_exported_file', { path }),
 };
 
 export function onSyncEvent(cb: (ev: SyncEvent) => void): Promise<UnlistenFn> {

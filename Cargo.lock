@@ -501,6 +501,7 @@ name = "cit-student-app"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "cit-ai",
  "cit-core",
  "serde",
@@ -511,6 +512,8 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

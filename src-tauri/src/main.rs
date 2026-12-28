@@ -1,5 +1,5 @@
-// Prevents an additional console window on Windows in release builds.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Never show a console window on Windows (debug and release builds).
+#![windows_subsystem = "windows"]
 
 fn main() {
     cit_student_app_lib::run()

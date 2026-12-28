@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for the main window (core IPC + events only).",
-  "windows": ["main"],
+  "windows": ["main", "print-*"],
   "permissions": ["core:default"]
 }

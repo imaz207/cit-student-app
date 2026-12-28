@@ -1,0 +1,370 @@
+//! Beautiful PDF export of app screens.
+//!
+//! A hidden WebView window renders the print document (`PrintDoc.svelte`) with
+//! the cached data, signals readiness via [`print_ready`], and WebView2's
+//! `PrintToPdf` writes a real PDF file (with backgrounds and A4 layout) into
+//! `Documents\CIT Student`.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+use crate::error::AppError;
+use crate::state::AppState;
+
+/// Sections that have a designed print document.
+pub const PRINTABLE_SECTIONS: &[&str] = &[
+    "dashboard",
+    "timetable",
+    "exams",
+    "courses",
+    "transcript",
+    "plan",
+    "contact",
+    "result",
+];
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfResult {
+    pub path: String,
+    pub file_name: String,
+    pub section: String,
+}
+
+fn section_label(section: &str) -> &'static str {
+    match section {
+        "dashboard" => "الملخص الدراسي",
+        "timetable" => "جدول المحاضرات",
+        "exams" => "جدول الامتحانات",
+        "courses" => "المقررات الدراسية",
+        "transcript" => "كشف الدرجات",
+        "plan" => "الخطة الدراسية",
+        "contact" => "الرسائل والتواصل",
+        "result" => "النتيجة",
+        _ => "مستند",
+    }
+}
+
+/// Folder where exported PDFs are stored (`Documents\CIT Student`).
+pub fn exports_dir(app: &AppHandle) -> PathBuf {
+    let base = app
+        .path()
+        .document_dir()
+        .or_else(|_| app.path().download_dir())
+        .unwrap_or_else(|_| {
+            std::env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir)
+                .join("cit-student-app")
+        });
+    base.join("CIT Student")
+}
+
+fn sanitize_file_part(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed: String = collapsed.chars().take(90).collect();
+    trimmed.trim().to_string()
+}
+
+fn unique_path(dir: &Path, stem: &str) -> PathBuf {
+    let stem = if stem.is_empty() { "مستند" } else { stem };
+    let mut candidate = dir.join(format!("{stem}.pdf"));
+    let mut n = 2;
+    while candidate.exists() {
+        candidate = dir.join(format!("{stem} ({n}).pdf"));
+        n += 1;
+    }
+    candidate
+}
+
+fn clear_print_slot(state: &AppState, token: &str) {
+    let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.as_ref().is_some_and(|(t, _)| t == token) {
+        *slot = None;
+    }
+}
+
+/// Called by the hidden print document once fonts and data are rendered.
+#[tauri::command]
+pub async fn print_ready(state: tauri::State<'_, AppState>, token: String) -> Result<(), AppError> {
+    let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
+    let matches = slot.as_ref().is_some_and(|(t, _)| *t == token);
+    if matches {
+        if let Some((_, tx)) = slot.take() {
+            let _ = tx.send(());
+        }
+    }
+    Ok(())
+}
+
+/// Render `section` in a hidden window and save it as a branded PDF.
+#[tauri::command]
+pub async fn export_pdf(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    section: String,
+) -> Result<PdfResult, AppError> {
+    export_pdf_inner(app, &state, section).await
+}
+
+/// Core implementation of [`export_pdf`] (also used by the dev probe example).
+pub async fn export_pdf_inner(
+    app: AppHandle,
+    state: &AppState,
+    section: String,
+) -> Result<PdfResult, AppError> {
+    if !PRINTABLE_SECTIONS.contains(&section.as_str()) {
+        return Err(AppError::new(
+            "invalid_input",
+            "هذا القسم لا يدعم التصدير إلى PDF.",
+        ));
+    }
+    let startup = state.cit.startup_state()?;
+    if startup.account_id.is_none() {
+        return Err(AppError::new(
+            "no_account",
+            "لا يوجد حساب محفوظ. سجّل الدخول أولاً.",
+        ));
+    }
+
+    let token = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    {
+        let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some((token.clone(), tx));
+    }
+
+    let label = format!("print-{}", &token[..8]);
+    let url = format!("index.html?print={}&token={}", section, token);
+    let window = match WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        .title("CIT Student PDF")
+        .inner_size(1000.0, 1400.0)
+        .visible(false)
+        .skip_taskbar(true)
+        .decorations(false)
+        .resizable(false)
+        .shadow(false)
+        .build()
+    {
+        Ok(w) => w,
+        Err(e) => {
+            clear_print_slot(state, &token);
+            return Err(AppError::new(
+                "pdf_failed",
+                format!("تعذّر تجهيز نافذة التصدير: {e}"),
+            ));
+        }
+    };
+
+    // Wait until the print document has loaded its data and fonts.
+    let ready = tokio::time::timeout(Duration::from_secs(25), rx).await;
+    if !matches!(ready, Ok(Ok(()))) {
+        clear_print_slot(state, &token);
+        let _ = window.close();
+        return Err(AppError::new(
+            "pdf_failed",
+            "تعذّر تجهيز مستند PDF. حاول مرة أخرى.",
+        ));
+    }
+
+    let term = startup
+        .cached
+        .as_ref()
+        .and_then(|c| c.dashboard.as_ref())
+        .map(|d| d.profile.term.clone())
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_default();
+    let now = chrono::Local::now();
+    let dir = exports_dir(&app);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        let _ = window.close();
+        return Err(AppError::new(
+            "pdf_failed",
+            format!("تعذّر إنشاء مجلد المستندات: {e}"),
+        ));
+    }
+    let stem = sanitize_file_part(&format!(
+        "{} - {} - {}",
+        section_label(&section),
+        term,
+        now.format("%Y-%m-%d")
+    ));
+    let path = unique_path(&dir, &stem);
+    let landscape = section == "timetable";
+
+    let path_for_print = path.clone();
+    let (ptx, prx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let print_started = window.with_webview(move |webview| {
+        let res = print_webview_to_pdf(&webview, &path_for_print, landscape);
+        let _ = ptx.send(res);
+    });
+    let outcome = match print_started {
+        Ok(()) => match tokio::time::timeout(Duration::from_secs(30), prx).await {
+            Ok(Ok(inner)) => inner,
+            Ok(Err(_)) => Err("انقطعت عملية إنشاء الملف.".to_string()),
+            Err(_) => Err("انتهت مهلة إنشاء ملف PDF.".to_string()),
+        },
+        Err(e) => Err(format!("تعذّر بدء عملية الطباعة: {e}")),
+    };
+    let _ = window.close();
+
+    match outcome {
+        Ok(()) if path.exists() => {
+            let file_name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            Ok(PdfResult {
+                path: path.to_string_lossy().to_string(),
+                file_name,
+                section,
+            })
+        }
+        Ok(()) => Err(AppError::new(
+            "pdf_failed",
+            "لم يُكتب ملف PDF. حاول مرة أخرى.",
+        )),
+        Err(e) => {
+            let _ = std::fs::remove_file(&path);
+            Err(AppError::new(
+                "pdf_failed",
+                format!("تعذّر إنشاء ملف PDF: {e}"),
+            ))
+        }
+    }
+}
+
+/// Open an exported PDF (only files inside our exports folder are allowed).
+#[tauri::command]
+pub async fn open_exported_file(app: AppHandle, path: String) -> Result<(), AppError> {
+    let dir = exports_dir(&app);
+    let canonical_dir = std::fs::canonicalize(&dir)
+        .map_err(|_| AppError::new("not_found", "ملف PDF غير موجود."))?;
+    let canonical = std::fs::canonicalize(PathBuf::from(&path))
+        .map_err(|_| AppError::new("not_found", "ملف PDF غير موجود."))?;
+    let is_pdf = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    if !canonical.starts_with(&canonical_dir) || !is_pdf {
+        return Err(AppError::new("invalid_input", "مسار الملف غير صالح."));
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&canonical)
+            .spawn()
+            .map_err(|e| AppError::new("pdf_failed", format!("تعذّر فتح الملف: {e}")))?;
+    }
+    Ok(())
+}
+
+/// Print the given WebView to a PDF file using WebView2's `PrintToPdf`.
+///
+/// Must be called on the UI thread (from `with_webview`). Blocks while pumping
+/// messages until WebView2 reports completion.
+#[cfg(windows)]
+pub fn print_webview_to_pdf(
+    webview: &tauri::webview::PlatformWebview,
+    path: &Path,
+    landscape: bool,
+) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment6, ICoreWebView2_7, COREWEBVIEW2_PRINT_ORIENTATION_LANDSCAPE,
+        COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT,
+    };
+    use webview2_com::PrintToPdfCompletedHandler;
+    use windows::core::{Interface, PCWSTR};
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        let controller = webview.controller();
+        let core = controller
+            .CoreWebView2()
+            .map_err(|e| format!("WebView2 غير جاهز: {e}"))?;
+        let wv = core
+            .cast::<ICoreWebView2_7>()
+            .map_err(|e| format!("إصدار WebView2 لا يدعم الطباعة: {e}"))?;
+        let env = webview
+            .environment()
+            .cast::<ICoreWebView2Environment6>()
+            .map_err(|e| format!("إعدادات الطباعة غير متاحة: {e}"))?;
+        let settings = env
+            .CreatePrintSettings()
+            .map_err(|e| format!("تعذّر إعداد الطباعة: {e}"))?;
+
+        // A4 (8.27 × 11.69 in). WebView2 swaps width/height according to the
+        // orientation, so always give portrait dimensions and let it rotate.
+        let _ = settings.SetPageWidth(8.27);
+        let _ = settings.SetPageHeight(11.69);
+        let _ = settings.SetOrientation(if landscape {
+            COREWEBVIEW2_PRINT_ORIENTATION_LANDSCAPE
+        } else {
+            COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT
+        });
+        let _ = settings.SetMarginTop(0.38);
+        let _ = settings.SetMarginBottom(0.48);
+        let _ = settings.SetMarginLeft(0.38);
+        let _ = settings.SetMarginRight(0.38);
+        let _ = settings.SetScaleFactor(1.0);
+        let _ = settings.SetShouldPrintBackgrounds(true);
+        let _ = settings.SetShouldPrintHeaderAndFooter(false);
+        let _ = settings.SetShouldPrintSelectionOnly(false);
+
+        let pcwstr = PCWSTR::from_raw(wide.as_ptr());
+        let completed = Box::new(move |hr: windows::core::Result<()>, ok: bool| {
+            if !ok {
+                return Err(windows::core::Error::from(
+                    windows::Win32::Foundation::E_FAIL,
+                ));
+            }
+            hr
+        });
+        PrintToPdfCompletedHandler::wait_for_async_operation(
+            Box::new(move |handler| {
+                wv.PrintToPdf(pcwstr, &settings, &handler)?;
+                Ok(())
+            }),
+            completed,
+        )
+        .map_err(|e| format!("فشلت الطباعة: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_are_sanitized_and_unique() {
+        let dir = std::env::temp_dir().join(format!("cit-pdf-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stem = sanitize_file_part("كشف الدرجات - خريف 2027/26 - 2026-12-28");
+        assert!(!stem.contains('/'));
+        assert!(stem.contains("2027 26"));
+        let first = unique_path(&dir, &stem);
+        std::fs::write(&first, b"%PDF-1.4").unwrap();
+        let second = unique_path(&dir, &stem);
+        assert_ne!(first, second);
+        assert!(second.to_string_lossy().contains("(2)"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
