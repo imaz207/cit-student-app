@@ -80,10 +80,22 @@ npm run tauri -- build
 > Windows SmartScreen تحذير «ناشر غير معروف»؛ هذا طبيعي لأي مثبّت غير موقّع ولا يمكن تجاوزه
 > برمجياً دون شهادة موثوقة.
 
+### خيارات الشهادة
+
+| الخيار | التكلفة | ملاحظات |
+| --- | --- | --- |
+| **Certum Open Source Code Signing in the Cloud** | 49 يورو/سنة | للمطوّر الفرد، اسم الشهادة «Open Source Developer …»، بدون بطاقة/قارئ (SimplySign على الهاتف + سطح المكتب)، وتشترط مستودعاً عاماً يوضّح ملكيتك للمشروع + إثبات هوية + فاتورة مرافق. متجر: <https://shop.certum.eu/open-source-code-signing-on-simplysign.html> |
+| **SignPath Foundation** | مجانية | للمشاريع المفتوحة؛ الشهادة باسم SignPath Foundation (الناشر يظهر «SignPath Foundation»)، وتحتاج GitHub Actions وموافقة على المشروع وسياسة توقيع على الصفحة الرئيسية ([الشروط](https://signpath.org/terms)) |
+| مركز إصدار آخر (Sectigo/DigiCert/SSL.com…) | ~200–400 يورو/سنة | شهادات OV/EV للشركات أو الأفراد؛ غالباً تتطلب رمزاً/سحابة توقيع خاصة بكل مزوّد |
+
+مع Certum Cloud: بعد الشراء والتحقق وتثبيت **SimplySign Desktop** وتسجيل الدخول، تظهر شهادة
+التوقيع في مخزن شهادات Windows للمستخدم الحالي؛ نأخذ بصمة SHA-1 من `Cert:\CurrentUser\My` ونمرّرها
+لسكربت الحزم. (نتأكد من عمل السكربت معها مباشرة عند توفر الشهادة.)
+
 المتطلبات:
 
-1. شهادة **Code Signing** (ملف PFX أو بطاقة/HSM) صادرة لاسم الناشر الذي تريده (مثلاً اسمك أو
-   «CIT Student App»). شهادات EV تعطي سمعة أفضل لدى SmartScreen لكنها ليست شرطاً.
+1. شهادة **Code Signing** (ملف PFX أو بطاقة/HSM أو سحابة توقيع) صادرة لاسم الناشر الذي تريده
+   (مثلاً اسمك أو «CIT Student App»). شهادات EV تعطي سمعة أفضل لدى SmartScreen لكنها ليست شرطاً.
 2. استيراد الشهادة مع مفتاحها الخاص إلى مخزن المستخدم الحالي `Cert:\CurrentUser\My`.
 3. `signtool.exe` من **Windows SDK Signing Tools** (يُضاف إلى `PATH` أو يكتشفه السكربت تلقائياً
    تحت `C:\Program Files (x86)\Windows Kits\10\bin`).
@@ -127,24 +139,42 @@ Get-FileHash "release\v1.0.0\CIT-Student_1.0.0_x64-setup.exe" -Algorithm SHA256
 - [ ] التوقيع إن توفرت الشهادة (`-CertThumbprint`).
 - [ ] عدم رفع `release\` أو `target\` أو `screenshots\` أو أي قاعدة بيانات/مفاتيح إلى المستودع.
 
-خطوات النشر (مثال GitHub Releases — لم يُنفَّذ لأنه لا يوجد remote مضبوط في المستودع بعد):
+### المستودع والنشر الحالي
+
+- المستودع العام: <https://github.com/imaz207/cit-student-app> (ترخيص MIT، 9 كوميتات).
+- الإصدار المنشور: <https://github.com/imaz207/cit-student-app/releases/tag/v1.0.0> (أحدث إصدار:
+  <https://github.com/imaz207/cit-student-app/releases/latest>) ويحتوي المثبّت والنسخة المحمولة
+  و`SHA256SUMS.txt`.
+- تاريخ git نُظّف قبل الرفع: لا يحتوي رقم قيد حقيقياً ولا بيانات شخصية، وبريد الكوميتات
+  `226346549+imaz207@users.noreply.github.com`، والوسم `v1.0.0` يشير إلى كوميت الإصدار.
+- أداة النشر: GitHub CLI (`gh`) مثبتة محمولة في `%LOCALAPPDATA%\Programs\gh\bin\gh.exe`، والحساب
+  مربوط عبر `gh auth login` (بيانات الدخول في Windows Credential Manager)، و`gh auth setup-git`
+  يجعل `git push` يستخدم نفس بيانات الدخول.
+
+خطوات نشر إصدار جديد (مثلاً 1.0.1):
 
 ```powershell
+# 1) رفع الإصدار في الأماكن الثلاثة + تحديث CHANGELOG.md
+# 2) بناء الحزمة وجمع المخرجات
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1
+
+# 3) تأكيد الإصدار ثم الوسم والدفع
 git add -A
-git commit -m "Release 1.0.0"
-git tag v1.0.0
+git commit -m "Release 1.0.1"
+git tag v1.0.1
 git push origin master --tags
 
-gh release create v1.0.0 `
-  "release\v1.0.0\CIT-Student_1.0.0_x64-setup.exe" `
-  "release\v1.0.0\CIT-Student_1.0.0_x64-portable.exe" `
-  "release\v1.0.0\SHA256SUMS.txt" `
-  --title "CIT Student 1.0.0" `
-  --notes-file CHANGELOG.md
+# 4) نشر الإصدار على GitHub مع الملفات الثلاثة
+gh release create v1.0.1 `
+  "release\v1.0.1\CIT-Student_1.0.1_x64-setup.exe" `
+  "release\v1.0.1\CIT-Student_1.0.1_x64-portable.exe" `
+  "release\v1.0.1\SHA256SUMS.txt" `
+  --title "CIT Student 1.0.1" `
+  --notes-file CHANGELOG.md --latest
 ```
 
-يمكن أيضاً رفع الملفات الثلاثة يدوياً إلى أي مساحة توزيع (Google Drive، موقع الكلية…)، مع نشر
-`SHA256SUMS.txt` بجانبها ليتحقق الطالب من سلامة التنزيل:
+يمكن أيضاً رفع الملفات الثلاثة يدوياً إلى أي مساحة توزيع إضافية (Google Drive، موقع الكلية…)، مع
+نشر `SHA256SUMS.txt` بجانبها ليتحقق الطالب من سلامة التنزيل:
 
 ```powershell
 Get-FileHash ".\CIT-Student_1.0.0_x64-setup.exe" -Algorithm SHA256
