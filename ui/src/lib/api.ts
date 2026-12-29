@@ -128,7 +128,8 @@ export const api = {
   assistantCancel: () => call<void>('assistant_cancel'),
 
   // -------------------------------------------------------------------- pdf
-  exportPdf: (section: string) => call<PdfResult>('export_pdf', { section }),
+  exportPdf: (section: string, theme: 'light' | 'dark') =>
+    call<PdfResult>('export_pdf', { section, theme }),
   printReady: (token: string) => call<void>('print_ready', { token }),
   openExportedFile: (path: string) => call<void>('open_exported_file', { path }),
 };

@@ -353,7 +353,7 @@ class AppStore {
     if (this.pdfBusy || !PRINTABLE_SCREENS.has(section)) return;
     this.pdfBusy = true;
     try {
-      const res = await api.exportPdf(section);
+      const res = await api.exportPdf(section, this.theme);
       this.pdfResult = res;
     } catch (e) {
       this.toast('error', toApiError(e).message, 6500);

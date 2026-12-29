@@ -114,8 +114,9 @@ pub async fn export_pdf(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
     section: String,
+    theme: Option<String>,
 ) -> Result<PdfResult, AppError> {
-    export_pdf_inner(app, &state, section).await
+    export_pdf_inner(app, &state, section, theme).await
 }
 
 /// Core implementation of [`export_pdf`] (also used by the dev probe example).
@@ -123,6 +124,7 @@ pub async fn export_pdf_inner(
     app: AppHandle,
     state: &AppState,
     section: String,
+    theme: Option<String>,
 ) -> Result<PdfResult, AppError> {
     if !PRINTABLE_SECTIONS.contains(&section.as_str()) {
         return Err(AppError::new(
@@ -146,7 +148,15 @@ pub async fn export_pdf_inner(
     }
 
     let label = format!("print-{}", &token[..8]);
-    let url = format!("index.html?print={}&token={}", section, token);
+    // The PDF follows the user's current app theme (dark or light).
+    let theme_param = match theme.as_deref().map(str::trim) {
+        Some("dark") => "dark",
+        _ => "light",
+    };
+    let url = format!(
+        "index.html?print={}&token={}&theme={}",
+        section, token, theme_param
+    );
     let window = match WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
         .title("CIT Student PDF")
         .inner_size(1000.0, 1400.0)

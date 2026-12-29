@@ -1,4 +1,4 @@
-/* ------------------------------------------------------------------ fonts */
+﻿/* ------------------------------------------------------------------ fonts */
 
 @font-face {
   font-family: 'Tajawal';
@@ -1160,6 +1160,10 @@ body.print-mode {
   overflow: visible !important;
   background: #ffffff !important;
 }
+html.print-mode.print-dark,
+body.print-mode.print-dark {
+  background: #14171c !important;
+}
 body.print-mode #app {
   height: auto !important;
 }
@@ -1168,4 +1172,11 @@ body.print-mode #app {
   .page {
     padding: 16px 16px 28px;
   }
+}
+
+@page {
+  background: #ffffff;
+}
+@page dark {
+  background: #14171c;
 }
