@@ -23,6 +23,7 @@ import {
   type SectionOutcome,
   type SyncEvent,
   type SyncReport,
+  type UpdateInfo,
 } from '../types';
 import { assistant } from './assistant.svelte';
 
@@ -84,6 +85,8 @@ export interface TimetableFocus {
 
 const THEME_KEY = 'cit.theme';
 const PHOTO_KEY = 'cit.showPhoto';
+const CHECK_UPDATES_KEY = 'cit.checkUpdates';
+const DISMISSED_UPDATE_KEY = 'cit.dismissedUpdate';
 
 /** Screens that have a designed PDF export. */
 export const PRINTABLE_SCREENS = new Set<string>([
@@ -105,6 +108,12 @@ class AppStore {
   theme = $state<Theme>('light');
   /** Whether the profile photo is shown (remembered on this device). */
   showPhoto = $state(true);
+  /** Whether the app checks GitHub for a newer release on launch. */
+  checkUpdates = $state(true);
+  /** Latest release info returned by the background check (if any). */
+  updateInfo = $state<UpdateInfo | null>(null);
+  /** Version the user dismissed the update banner for (remembered). */
+  dismissedUpdate = $state<string | null>(null);
 
   // Floating assistant widget (bottom-left dock).
   chatOpen = $state(false);
@@ -180,6 +189,7 @@ class AppStore {
   async init(): Promise<void> {
     this.applyStoredTheme();
     this.applyStoredPhoto();
+    this.applyStoredUpdatePrefs();
     if (import.meta.env.DEV) {
       const mock = await mockModule();
       if (mock.mockRequested()) {
@@ -212,6 +222,7 @@ class AppStore {
       this.toast('error', err.message);
     }
     this.booted = true;
+    void this.checkUpdate();
     if (this.accountId) {
       await assistant.init();
       if (isMockMode()) {
@@ -287,6 +298,67 @@ class AppStore {
       /* storage may be unavailable */
     }
     this.applyPhotoVisibility();
+  }
+
+  // -------------------------------------------------------------- updates
+
+  get updateAvailable(): boolean {
+    const info = this.updateInfo;
+    return !!info && info.available && info.latestVersion !== this.dismissedUpdate;
+  }
+
+  applyStoredUpdatePrefs(): void {
+    try {
+      this.checkUpdates = localStorage.getItem(CHECK_UPDATES_KEY) !== '0';
+      this.dismissedUpdate = localStorage.getItem(DISMISSED_UPDATE_KEY);
+    } catch {
+      this.checkUpdates = true;
+      this.dismissedUpdate = null;
+    }
+  }
+
+  setCheckUpdates(enabled: boolean): void {
+    this.checkUpdates = enabled;
+    try {
+      localStorage.setItem(CHECK_UPDATES_KEY, enabled ? '1' : '0');
+    } catch {
+      /* storage may be unavailable */
+    }
+    if (enabled) {
+      void this.checkUpdate();
+    } else {
+      this.updateInfo = null;
+    }
+  }
+
+  /** Anonymous check of the public GitHub releases feed (silent on failure). */
+  async checkUpdate(): Promise<void> {
+    if (!this.checkUpdates) return;
+    try {
+      const info = await api.checkUpdate();
+      this.updateInfo = info.available ? info : null;
+    } catch {
+      /* offline / rate-limited / disabled: nothing to show */
+    }
+  }
+
+  dismissUpdate(): void {
+    const version = this.updateInfo?.latestVersion;
+    if (!version) return;
+    this.dismissedUpdate = version;
+    try {
+      localStorage.setItem(DISMISSED_UPDATE_KEY, version);
+    } catch {
+      /* storage may be unavailable */
+    }
+  }
+
+  async openUpdate(): Promise<void> {
+    try {
+      await api.openLatestRelease();
+    } catch (e) {
+      this.toast('error', toApiError(e).message, 5000);
+    }
   }
 
   // ---------------------------------------------------------------- toasts

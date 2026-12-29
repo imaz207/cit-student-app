@@ -6,6 +6,7 @@
     daysUntilPortalDate,
     fmtText,
     formatDateObj,
+    normalizeAr,
     parsePortalDate,
     weekdayAr,
   } from '../format';
@@ -13,8 +14,46 @@
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
 
+  type Filter = 'all' | 'upcoming' | 'past';
+
   const data = $derived(app.cached?.exams ?? null);
   const exams = $derived(data?.exams ?? []);
+  let filter = $state<Filter>('all');
+  let query = $state('');
+
+  const counts = $derived.by(() => {
+    let upcoming = 0;
+    let past = 0;
+    for (const exam of exams) {
+      const days = daysUntilPortalDate(exam.date);
+      if (days === null) continue;
+      if (days >= 0) upcoming++;
+      else past++;
+    }
+    return { all: exams.length, upcoming, past };
+  });
+
+  const filterTabs = $derived<{ key: Filter; label: string; count: number }[]>([
+    { key: 'all', label: 'الكل', count: counts.all },
+    { key: 'upcoming', label: 'القادمة', count: counts.upcoming },
+    { key: 'past', label: 'المنتهية', count: counts.past },
+  ]);
+
+  const filteredExams = $derived.by(() => {
+    const q = normalizeAr(query);
+    return exams.filter((exam) => {
+      const days = daysUntilPortalDate(exam.date);
+      if (filter === 'upcoming' && !(days !== null && days >= 0)) return false;
+      if (filter === 'past' && !(days !== null && days < 0)) return false;
+      if (!q) return true;
+      return (
+        normalizeAr(exam.courseName).includes(q) ||
+        normalizeAr(exam.courseCode).includes(q) ||
+        exam.courseCode.toLowerCase().includes(q) ||
+        normalizeAr(exam.dayLabel).includes(q)
+      );
+    });
+  });
 
   const emptyMessage = $derived(
     app.syncRunning
@@ -150,8 +189,47 @@
         </section>
       {/if}
 
+      <div class="exam-tools">
+        <div class="exam-filters" role="tablist" aria-label="تصفية الامتحانات">
+          {#each filterTabs as t (t.key)}
+            <button
+              type="button"
+              class={{ 'filter-btn': true, active: filter === t.key }}
+              role="tab"
+              aria-selected={filter === t.key}
+              onclick={() => (filter = t.key)}
+            >
+              {t.label}
+              <span class="filter-count">{t.count}</span>
+            </button>
+          {/each}
+        </div>
+        {#if exams.length > 3}
+          <div class="exam-search">
+            <span class="search-ic"><Icon name="search" size={15} /></span>
+            <input
+              class="input input-sm with-search"
+              type="search"
+              placeholder="ابحث بالمقرر أو الرمز…"
+              bind:value={query}
+              aria-label="بحث في الامتحانات"
+            />
+          </div>
+        {/if}
+      </div>
+
+      {#if filteredExams.length === 0}
+        <div class="card">
+          <EmptyState
+            compact
+            icon="search"
+            title="لا توجد نتائج"
+            message="لا يوجد امتحان يطابق البحث أو التصفية الحالية."
+          />
+        </div>
+      {:else}
       <div class="exam-list">
-        {#each exams as exam, i (i)}
+        {#each filteredExams as exam, i (i)}
           {let parts = $derived(dateParts(exam))}
           {let days = $derived(daysUntilPortalDate(exam.date))}
           {let isNext = $derived(upcoming?.exam === exam)}
@@ -199,6 +277,7 @@
           </div>
         {/each}
       </div>
+      {/if}
     {/if}
   {/if}
 </div>
@@ -323,6 +402,79 @@
     background: var(--btn-accent);
     border-color: transparent;
     color: #fff;
+  }
+
+  .exam-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+  .exam-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .filter-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      color 0.15s ease;
+  }
+  .filter-btn:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+  .filter-btn.active {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--accent);
+  }
+  .filter-count {
+    min-width: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--bg-soft);
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.7;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .filter-btn.active .filter-count {
+    background: var(--accent-soft-2);
+    color: var(--accent);
+  }
+  .exam-search {
+    position: relative;
+    flex: 0 1 260px;
+    min-width: 170px;
+  }
+  .search-ic {
+    position: absolute;
+    inset-inline-start: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    color: var(--text-faint);
+    pointer-events: none;
+  }
+  .with-search {
+    padding-inline-start: 32px;
   }
 
   .exam-list {

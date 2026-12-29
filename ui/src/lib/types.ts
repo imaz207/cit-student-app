@@ -359,6 +359,15 @@ export interface LoginResult {
   cached: CachedData;
 }
 
+// ------------------------------------------------------------------- update
+
+export interface UpdateInfo {
+  available: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  url: string;
+}
+
 // ------------------------------------------------------------------------- ai
 
 export type ToolMode = 'auto' | 'on' | 'off';

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { app } from './lib/stores/app.svelte';
+  import { app, type Screen } from './lib/stores/app.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Topbar from './lib/components/Topbar.svelte';
   import Toasts from './lib/components/Toasts.svelte';
@@ -28,8 +28,49 @@
 
   let contentEl = $state<HTMLElement | null>(null);
 
+  // Alt+1..8 jumps between the main screens; Esc closes the floating assistant.
+  const SHORTCUT_SCREENS: Screen[] = [
+    'dashboard',
+    'timetable',
+    'exams',
+    'courses',
+    'transcript',
+    'plan',
+    'contact',
+    'result',
+  ];
+
+  function isTypingTarget(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    if (!el || typeof el.tagName !== 'string') return false;
+    return (
+      el.tagName === 'INPUT' ||
+      el.tagName === 'TEXTAREA' ||
+      el.tagName === 'SELECT' ||
+      el.isContentEditable
+    );
+  }
+
   onMount(() => {
-    if (!printMode) void app.init();
+    if (printMode) return;
+    void app.init();
+
+    const onKeydown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Escape' && app.chatOpen) {
+        app.closeChat();
+        return;
+      }
+      if (!e.altKey || e.shiftKey || !app.hasAccount || isTypingTarget(e.target)) return;
+      const match = /^Digit([1-8])$/.exec(e.code);
+      if (!match) return;
+      const target = SHORTCUT_SCREENS[Number(match[1]) - 1];
+      if (!target) return;
+      e.preventDefault();
+      app.go(target);
+    };
+    window.addEventListener('keydown', onKeydown);
+    return () => window.removeEventListener('keydown', onKeydown);
   });
 
   // Reset the scroll position whenever the visible screen changes.

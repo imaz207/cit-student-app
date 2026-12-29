@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "cit-ai"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "cit-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "cit-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -498,12 +498,13 @@ dependencies = [
 
 [[package]]
 name = "cit-student-app"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "chrono",
  "cit-ai",
  "cit-core",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tauri",

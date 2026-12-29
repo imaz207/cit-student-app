@@ -1,11 +1,34 @@
 <script lang="ts">
   import { app } from '../stores/app.svelte';
-  import { fmtNum, fmtText } from '../format';
+  import { fmtNum, fmtText, normalizeAr } from '../format';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
 
   const data = $derived(app.cached?.transcript ?? null);
   const summary = $derived(data?.summary ?? null);
+  let query = $state('');
+
+  const totalCourses = $derived(
+    data?.terms.reduce((n, term) => n + term.courses.length, 0) ?? 0,
+  );
+
+  const filteredTerms = $derived.by(() => {
+    const terms = data?.terms ?? [];
+    const q = normalizeAr(query);
+    if (!q) return terms;
+    return terms
+      .map((term) => ({
+        ...term,
+        courses: term.courses.filter(
+          (c) =>
+            normalizeAr(c.name).includes(q) ||
+            normalizeAr(c.code).includes(q) ||
+            c.code.toLowerCase().includes(q) ||
+            normalizeAr(c.grade).includes(q),
+        ),
+      }))
+      .filter((term) => term.courses.length > 0);
+  });
 
   const emptyMessage = $derived(
     app.syncRunning
@@ -111,7 +134,36 @@
         />
       </div>
     {:else}
-      {#each data.terms as term, ti (term.name + ti)}
+      {#if totalCourses > 3}
+        <div class="tr-search">
+          <span class="search-ic"><Icon name="search" size={15} /></span>
+          <input
+            class="input input-sm with-search"
+            type="search"
+            placeholder="ابحث في المقررات بالاسم أو الرمز أو التقدير…"
+            bind:value={query}
+            aria-label="بحث في كشف الدرجات"
+          />
+          {#if query.trim().length > 0}
+            <span class="tr-search-count tiny faint">
+              {filteredTerms.reduce((n, t) => n + t.courses.length, 0)} من {totalCourses} مقرراً
+            </span>
+          {/if}
+        </div>
+      {/if}
+
+      {#if filteredTerms.length === 0}
+        <div class="card">
+          <EmptyState
+            compact
+            icon="search"
+            title="لا توجد نتائج"
+            message="لا يوجد مقرر في كشف الدرجات يطابق بحثك."
+          />
+        </div>
+      {/if}
+
+      {#each filteredTerms as term, ti (term.name + ti)}
         <div class="card term-card">
           <div class="card-head">
             <div class="card-title"><Icon name="calendar" size={18} /> {fmtText(term.name, 'فصل دراسي')}</div>
@@ -236,6 +288,29 @@
     font-weight: 800;
     line-height: 1.25;
     color: var(--hero-accent);
+  }
+  .tr-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 560px;
+  }
+  .tr-search .search-ic {
+    position: absolute;
+    inset-inline-start: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    color: var(--text-faint);
+    pointer-events: none;
+  }
+  .tr-search .with-search {
+    padding-inline-start: 32px;
+  }
+  .tr-search-count {
+    flex: none;
+    white-space: nowrap;
   }
 
   .tr-pairs {

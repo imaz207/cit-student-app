@@ -86,6 +86,7 @@
 | `commands.rs` | أوامر IPC الرقيقة + بث الأحداث عبر `AppHandle::emit`. |
 | `backend.rs` | `TauriBackend` ينفّذ `ToolBackend`: `cached_data` من الذاكرة، `sync_now` يبث `sync-event`، و`navigate` يبث حدث `navigate`. |
 | `error.rs` | `AppError { code, message }` موحّد للواجهة (من `CoreError`/`AiError`). |
+| `update.rs` | التحقق من وجود تحديث: طلب HTTPS عام إلى GitHub Releases API (مهلة 10 ثوانٍ، بلا تحويلات، حد 256KB)، مقارنة إصدارات رقمية، و`open_latest_release` يفتح رابط الإصدارات الثابت في المتصفح. |
 | `tauri.conf.json` | النافذة (1280×830، أدنى 960×640)، CSP صارم، أوامر البناء، الأيقونات، وبيانات حزمة NSIS (تثبيت للمستخدم الحالي، لغتا العربية/الإنجليزية، صور المثبّت من `nsis/`، WebView2 bootstrapper مضمّن، منع التخفيض). |
 | `nsis/` | `Arabic.nsh` (رسائل المثبّت العربية مصقولة) و`installer-header.bmp`/`installer-sidebar.bmp` بهوية التطبيق. |
 | `../scripts/package.ps1` | سكربت الإصدار: فحوصات ← بناء LTO/NSIS ← توقيع اختياري ← جمع المخرجات في `release\v<version>\` مع `SHA256SUMS.txt`. |
@@ -96,6 +97,7 @@
 - **الحساب**: `bootstrap` (يعيد `accountId` + `cached` دون شبكة)، `get_cached`، `login(studentId, password)` (يستخدم قفل المزامنة ويبث `sync-event`)، `login_saved(accountId)` (دخول بضغطة واحدة لحساب محفوظ عبر كلمة المرور في مخزن النظام؛ يتحقق من صيغة `acc_` + 16 hex)، `sync_now`، `logout`، `list_accounts`، `forget_account(accountId)`.
 - **المساعد**: `assistant_state` → `{ settings, hasApiKey, presets }`، `assistant_save_settings`، `assistant_save_api_key` / `assistant_delete_api_key` / `assistant_has_api_key` (تعيد `bool` فقط)، `assistant_test_connection`، `assistant_list_models`، `assistant_list_conversations`، `assistant_conversation_messages` (مع فحص ملكية الحساب)، `assistant_rename_conversation`، `assistant_delete_conversation`، `assistant_active_turn`، `assistant_send`، `assistant_cancel`.
 - **PDF**: `export_pdf(section, theme)` → `{ path, fileName, section }`، `print_ready(token)` (يستدعيه مستند الطباعة داخل النافذة المخفية)، `open_exported_file(path)` (يفتح PDF داخل `Documents\CIT Student` فقط بعد التحقق من المسار).
+- **التحديثات**: `check_update` → `{ available, currentVersion, latestVersion, url }` (يُتجاهل أي خطأ في الواجهة)، `open_latest_release` (يفتح رابط الإصدارات الثابت عبر المتصفح الافتراضي).
 
 ### تصدير PDF (`src-tauri/src/pdf.rs` + `ui/src/lib/components/PrintDoc.svelte`)
 

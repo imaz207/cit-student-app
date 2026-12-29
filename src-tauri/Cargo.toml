@@ -24,6 +24,7 @@ async-trait.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 chrono.workspace = true
+reqwest.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

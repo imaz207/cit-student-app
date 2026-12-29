@@ -630,6 +630,29 @@
           </span>
         </span>
       </label>
+      <label class="switch switch-row">
+        <input
+          type="checkbox"
+          checked={app.checkUpdates}
+          onchange={(e) => app.setCheckUpdates((e.target as HTMLInputElement).checked)}
+        />
+        <span class="switch-track"><span class="switch-thumb"></span></span>
+        <span class="switch-text">
+          <span class="switch-title">التحقق من وجود تحديثات عند التشغيل</span>
+          <span class="switch-desc">
+            طلب عام مجهول إلى GitHub لمعرفة آخر إصدار منشور؛ لا يُرسل أي من بياناتك. عند توفّر إصدار
+            أحدث يظهر زر «إصدار جديد» في الشريط العلوي يفتح صفحة التنزيل في المتصفح.
+          </span>
+        </span>
+      </label>
+    </div>
+
+    <div class="shortcuts">
+      <div class="shortcuts-title">اختصارات لوحة المفاتيح</div>
+      <div class="shortcut-list">
+        <span class="shortcut"><kbd>Alt</kbd> + <kbd>1</kbd>…<kbd>8</kbd> التنقل بين الشاشات</span>
+        <span class="shortcut"><kbd>Esc</kbd> إغلاق نافذة المساعد العائمة</span>
+      </div>
     </div>
   </section>
 
@@ -1107,6 +1130,13 @@
         <Icon name="sparkles" size={15} />
         <span>لا تُرسل بياناتك إلى المساعد الذكي إلا عند إرسال سؤال، وإلى عنوان الخدمة الذي أدخلته أنت.</span>
       </li>
+      <li>
+        <Icon name="globe" size={15} />
+        <span>
+          التحقق من التحديثات (يمكن إيقافه من المظهر) طلب عام مجهول إلى GitHub لمعرفة رقم آخر إصدار
+          فقط، دون أي بيانات شخصية.
+        </span>
+      </li>
     </ul>
   </section>
 </div>
@@ -1352,6 +1382,47 @@
     padding-top: 16px;
     border-top: 1px dashed var(--border);
     max-width: 640px;
+  }
+  .shortcuts {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px dashed var(--border);
+    max-width: 640px;
+  }
+  .shortcuts-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+  }
+  .shortcut-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  .shortcut {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .shortcut kbd {
+    display: inline-grid;
+    place-items: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 5px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    border-bottom-width: 2px;
+    background: var(--bg-soft);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    direction: ltr;
   }
 
   /* ------------------------------------------------------------- assistant */

@@ -21,6 +21,7 @@ import type {
   SyncEvent,
   SyncReport,
   TurnEvent,
+  UpdateInfo,
 } from './types';
 
 export class ApiError extends Error {
@@ -132,6 +133,10 @@ export const api = {
     call<PdfResult>('export_pdf', { section, theme }),
   printReady: (token: string) => call<void>('print_ready', { token }),
   openExportedFile: (path: string) => call<void>('open_exported_file', { path }),
+
+  // ----------------------------------------------------------------- update
+  checkUpdate: () => call<UpdateInfo>('check_update'),
+  openLatestRelease: () => call<void>('open_latest_release'),
 };
 
 export function onSyncEvent(cb: (ev: SyncEvent) => void): Promise<UnlistenFn> {

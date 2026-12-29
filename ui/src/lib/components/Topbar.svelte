@@ -46,6 +46,29 @@
   </div>
 
   <div class="tb-actions">
+    {#if app.updateAvailable}
+      <div class="update-pill" role="status">
+        <button
+          type="button"
+          class="update-main"
+          onclick={() => app.openUpdate()}
+          title="فتح صفحة تنزيل الإصدار الجديد في المتصفح"
+        >
+          <Icon name="download" size={15} />
+          <span class="update-text">إصدار جديد {app.updateInfo?.latestVersion}</span>
+        </button>
+        <button
+          type="button"
+          class="update-close"
+          onclick={() => app.dismissUpdate()}
+          aria-label="إخفاء إشعار التحديث"
+          title="إخفاء"
+        >
+          <Icon name="x" size={13} />
+        </button>
+      </div>
+    {/if}
+
     <div
       class={{ 'sync-chip': true, 'is-error': !!app.syncError && !app.syncRunning, 'is-busy': app.syncRunning }}
       title={app.syncError ?? syncText}
@@ -133,6 +156,61 @@
     gap: 8px;
     flex: none;
   }
+  .update-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--accent);
+    overflow: hidden;
+    animation: update-in 0.3s cubic-bezier(0.2, 0.75, 0.2, 1) both;
+  }
+  .update-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 100%;
+    padding: 0 4px 0 12px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+  }
+  .update-main:hover {
+    background: var(--accent-soft-2);
+  }
+  .update-close {
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 100%;
+    border: none;
+    background: transparent;
+    color: inherit;
+    opacity: 0.7;
+    cursor: pointer;
+    transition: opacity 0.15s ease, background-color 0.15s ease;
+  }
+  .update-close:hover {
+    opacity: 1;
+    background: var(--accent-soft-2);
+  }
+  @keyframes update-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
   .sync-chip {
     display: inline-flex;
     align-items: center;
@@ -194,12 +272,25 @@
       padding: 0;
     }
   }
+  @media (max-width: 1080px) {
+    .update-text {
+      display: none;
+    }
+    .update-main {
+      padding: 0 6px 0 10px;
+    }
+  }
   @media (max-width: 900px) {
     .sync-chip {
       padding: 0 10px;
     }
     .sync-chip .sync-text {
       display: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .update-pill {
+      animation: none;
     }
   }
 </style>

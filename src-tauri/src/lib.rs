@@ -8,6 +8,7 @@ mod commands;
 pub mod error;
 pub mod pdf;
 pub mod state;
+pub mod update;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -76,6 +77,8 @@ pub fn run() {
             pdf::export_pdf,
             pdf::print_ready,
             pdf::open_exported_file,
+            update::check_update,
+            update::open_latest_release,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CIT Student app");

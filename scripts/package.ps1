@@ -136,7 +136,7 @@ if ($CertThumbprint) {
     Write-Host "  Timestamp: $TimestampUrl"
     $signing = $true
 } else {
-    Write-Host 'Code signing: skipped (no certificate thumbprint supplied) - the installer will be unsigned.' -ForegroundColor Yellow
+    Write-Host 'Code signing: skipped (project releases are unsigned; pass -CertThumbprint only if you ever want to sign).' -ForegroundColor Yellow
 }
 
 # ---------------------------------------------------------- release build
@@ -230,5 +230,5 @@ if ($signatureBroken) {
     Stop-Packaging 'Signing was requested but at least one artifact is not validly signed (see status above).'
 }
 if (-not $signing) {
-    Write-Host 'Next: sign the installer with a code-signing certificate (see docs\PACKAGING.md).' -ForegroundColor Yellow
+    Write-Host 'Note: the installer is unsigned (project decision) - Windows SmartScreen may warn on first run.' -ForegroundColor DarkYellow
 }

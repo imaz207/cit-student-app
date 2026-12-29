@@ -142,7 +142,17 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown>):
     }
     case 'print_ready':
     case 'open_exported_file':
+    case 'open_latest_release':
       return result(null);
+    case 'check_update': {
+      const showUpdate = params().get('update') === '1';
+      return result({
+        available: showUpdate,
+        currentVersion: '1.1.0',
+        latestVersion: showUpdate ? 'v1.2.0' : 'v1.1.0',
+        url: 'https://github.com/imaz207/cit-student-app/releases/latest',
+      });
+    }
     default:
       return result(err('mock', `أمر غير معروف في وضع المعاينة: ${cmd}`));
   }

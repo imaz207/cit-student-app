@@ -1,0 +1,42 @@
+name: اقتراح ميزة
+description: اقترح فكرة أو تحسيناً للتطبيق
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        شاركنا فكرتك! لا تُرفق أي بيانات شخصية أو مفاتيح API.
+  - type: dropdown
+    id: area
+    attributes:
+      label: المجال
+      options:
+        - الواجهة والتجربة
+        - البيانات والعرض
+        - تصدير PDF
+        - المساعد الذكي
+        - الخصوصية والأمان
+        - المثبّت والتحديثات
+        - أخرى
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: المشكلة أو الحاجة
+      description: ما الذي يزعجك حالياً أو ما الذي ينقصك؟
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: الحل المقترح
+      description: كيف تتخيل الميزة؟
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: بدائل أو ملاحظات إضافية
+      description: اختياري
