@@ -60,7 +60,7 @@
 | الملف | المسؤولية |
 | --- | --- |
 | `provider.rs` | `AiClient`: `POST {base}/chat/completions` مع بث SSE و`GET {base}/models`، تحقق صارم من Base URL (HTTPS فقط، ويُسمح بـ http للمضيف المحلي)، تجميع فروق النص كل ~40ms/80 حرفاً، فك ترميز UTF-8 عبر حدود الحزم، وقبول رد JSON عادي إن لم يدعم المزوّد البث. |
-| `settings.rs` | `AiSettings` (تُخزَّن في جدول `settings` تحت `ai.settings`) و`ToolMode` وثلاثة إعدادات مزوّد جاهزة: `token-harbor`, `openai-compatible`, `openai`. |
+| `settings.rs` | `AiSettings` (تُخزَّن في جدول `settings` تحت `ai.settings`)، و`ToolMode`، و21 إعداد مزوّد جاهزاً (أولها `token-harbor` الافتراضي وآخرها `openai-compatible` للمزوّد المخصّص). |
 | `tools.rs` | `ToolEngine` + `ToolBackend`: 11 أداة قراءة/تحديث/تنقل (واحدة إضافية اختيارية لرسائل التواصل)، وبناء الأشكال المضغوطة (`shape_*`) مع الحسابات في Rust. |
 | `context.rs` | تعليمات النظام، إزالة الهوية المتكررة، بناء سياق مختصر ≤ 28,000 حرف لوضع عدم دعم الأدوات. |
 | `agent.rs` | حلقة الدور: model ⇄ tools حتى 6 جولات، بث الأحداث، تراجع تلقائي لوضع السياق عند رفض المزوّد للأدوات، إلغاء مع حفظ النص الجزئي، وإعادة بناء التاريخ بأمان. |
@@ -82,14 +82,14 @@
 | الملف | المسؤولية |
 | --- | --- |
 | `lib.rs` | بناء التطبيق: فتح SQLite في `%LOCALAPPDATA%\cit-student-app\cit.db`، إنشاء `CitService` و`AssistantService`، وتسجيل الأوامر. |
-| `state.rs` | `AppState { cit, assistant, sync_lock, active_turn }`: قفل مزامنة واحد يمنع تداخل `login`/`sync_now` (حتى عند استدعائه من أداة المساعد)، و`ActiveTurn { id, cancel }` لدور مساعد واحد في كل مرة. |
+| `state.rs` | `AppState { cit, assistant, sync_lock, active_turn, print_ready }`: قفل مزامنة واحد يمنع تداخل `login`/`sync_now` (حتى عند استدعائه من أداة المساعد)، و`ActiveTurn { id, cancel }` لدور مساعد واحد في كل مرة، و`print_ready` لقناة تزامن نافذة الطباعة المخفية. |
 | `commands.rs` | أوامر IPC الرقيقة + بث الأحداث عبر `AppHandle::emit`. |
 | `backend.rs` | `TauriBackend` ينفّذ `ToolBackend`: `cached_data` من الذاكرة، `sync_now` يبث `sync-event`، و`navigate` يبث حدث `navigate`. |
 | `error.rs` | `AppError { code, message }` موحّد للواجهة (من `CoreError`/`AiError`). |
 | `update.rs` | التحقق من وجود تحديث: طلب HTTPS عام إلى GitHub Releases API (مهلة 10 ثوانٍ، بلا تحويلات، حد 256KB)، مقارنة إصدارات رقمية، و`open_latest_release` يفتح رابط الإصدارات الثابت في المتصفح. |
 | `tauri.conf.json` | النافذة (1280×830، أدنى 960×640)، CSP صارم، أوامر البناء، الأيقونات، وبيانات حزمة NSIS (تثبيت للمستخدم الحالي، لغتا العربية/الإنجليزية، صور المثبّت من `nsis/`، WebView2 bootstrapper مضمّن، منع التخفيض). |
 | `nsis/` | `Arabic.nsh` (رسائل المثبّت العربية مصقولة) و`installer-header.bmp`/`installer-sidebar.bmp` بهوية التطبيق. |
-| `../scripts/package.ps1` | سكربت الإصدار: فحوصات ← بناء LTO/NSIS ← توقيع اختياري ← جمع المخرجات في `release\v<version>\` مع `SHA256SUMS.txt`. |
+| `../scripts/package.ps1` | سكربت الإصدار: فحوصات ← بناء LTO/NSIS ← جمع المخرجات في `release\v<version>\` مع `SHA256SUMS.txt`. |
 | `capabilities/default.json` | صلاحية النافذة الرئيسية (`core:default` فقط). |
 
 ### الأوامر
@@ -106,7 +106,8 @@
 3. عند استلام الإشارة يستدعي Rust `WebView2 PrintToPdf` عبر `with_webview` مع `ICoreWebView2Environment6::CreatePrintSettings` (A4، عمودي؛ أفقي للجدول، هوامش مناسبة، طباعة الخلفيات، بلا ترويسة/تذييل المتصفح) ويكتب الملف في `Documents\CIT Student` باسم عربي مفيد مع تفادي التكرار (`(2)`…)، ثم يغلق النافذة ويعيد المسار.
 4. `PrintDoc.svelte` مستند مستقل بهوية التطبيق: ترويسة (الشعار + اسم الكلية + عنوان المستند + الفصل)، شريط بيانات الطالب (مع الصورة إن كانت مفعّلة)، محتوى كامل لكل قسم (الملخص والمؤشرات والغياب والبيانات الشخصية، جدول أسبوعي أفقي، الامتحانات، كل المقررات مع الحضور وأعمال الفصل والمحاضرات، كشف الدرجات بكل الفصول، الخطة بحالات عربية، الرسائل، النتيجة/سبب الحجب)، وتذييل. المستند يدعم وضعين بألوان CSS متغيّرة (`.doc` فاتح و`.doc.dark` داكن يطابق الوضع الداكن للتطبيق)؛ في الوضع الداكن تُستخدم صفحة مسماة `@page dark { background: #14171c }` مع `page: dark` على `.doc.dark` لتغطية كامل الصفحة بالخلفية الداكنة مع الطباعة الملونة (`ShouldPrintBackgrounds`).
 5. `PdfResultDialog.svelte` يعرض نجاح العملية واسم الملف والمسار مع زر «فتح الملف» (`explorer.exe` على الملف بعد التحقق أنه PDF داخل مجلد التصدير).
-- `assistant_send`: يتحقق من عدم وجود دور نشط، ينشئ `turnId` و`CancellationToken`، يشغّل `run_turn` في مهمة خلفية تحوّل أحداث `mpsc` إلى `assistant-event` بصيغة `{ turnId, event }`، ثم يحرّر الدور النشط.
+
+> `assistant_send`: يتحقق من عدم وجود دور نشط، ينشئ `turnId` و`CancellationToken`، يشغّل `run_turn` في مهمة خلفية تحوّل أحداث `mpsc` إلى `assistant-event` بصيغة `{ turnId, event }`، ثم يحرّر الدور النشط.
 
 ### الأحداث (Rust ← الواجهة)
 
@@ -126,7 +127,7 @@
 - `open_exported_file` لا يفتح إلا ملف PDF موجوداً فعلياً (بعد `canonicalize`) داخل `Documents\CIT Student`.
 - صورة الطالب تُعرض كـ `data:` URL من الذاكرة المحلية فقط.
 
-### التقوية الأمنية (م4)
+### ضوابط الأمان
 
 التفاصيل الكاملة في [SECURITY.md](SECURITY.md). باختصار: حدود أحجام الاستجابات في `cit-core` و`cit-ai`
 (صفحات 4MB، صورة 5MB مع قائمة أنواع مسموحة، JSON 8MB، رسالة خطأ 64KB، سطر SSE 1MB، إجمالي بث 32MB،
@@ -137,14 +138,14 @@
 ## الواجهة (`ui/` — Svelte 5 + TypeScript)
 
 - `src/lib/api.ts`: أغلفة `invoke`/`listen` مطبوعة الأنواع + `ApiError` + وضع معاينة تطويري (`?mock=1`).
-- `src/lib/mock.ts`: backend وهمي **للتطوير فقط** (بيانات مجهّلة مولّدة من `cit-cli dump`) يُستبعد بالكامل من بناء الإنتاج؛ يُستخدم لمعاينة أي شاشة عبر `http://localhost:1420/?mock=1&screen=...&theme=...` (حتى بـ Edge بلا واجهة دون إزعاج المستخدم).
+- `src/lib/mock.ts`: backend وهمي **للتطوير فقط** (بيانات مجهّلة مولّدة من `cit-cli dump`) يُستبعد بالكامل من بناء الإنتاج؛ يُستخدم لمعاينة أي شاشة عبر `http://localhost:1420/?mock=1&screen=...&theme=...` (مثلاً عبر Edge بلا واجهة).
 - `src/lib/types.ts`: مرايا TypeScript لكل عقود JSON (camelCase).
-- `src/lib/stores/app.svelte.ts`: الحساب، `CachedData`، المزامنة الحية (`live`, `syncRunning`, `syncError`)، التنقّل، المظهر (`localStorage['cit.theme']`)، إظهار الصورة (`localStorage['cit.showPhoto']`، يُطبَّق عبر `data-photo`)، النافذة العائمة للمساعد (`chatOpen` + `expandChat`/`collapseChat`)، التنبيهات، `loginSaved`، و`courseFocus`/`timetableFocus` لطلبات أداة `navigate` (`navigate(screen="chat")` يفتح النافذة العائمة).
+- `src/lib/stores/app.svelte.ts`: الحساب، `CachedData`، المزامنة الحية (`live`, `syncRunning`, `syncError`)، التنقّل، المظهر (`localStorage['cit.theme']`)، إظهار الصورة (`localStorage['cit.showPhoto']`، يُطبَّق عبر `data-photo`)، التحقق من التحديثات (`cit.checkUpdates`، `cit.dismissedUpdate`)، النافذة العائمة للمساعد (`chatOpen` + `expandChat`/`collapseChat`)، التنبيهات، `loginSaved`، و`courseFocus`/`timetableFocus` لطلبات أداة `navigate` (`navigate(screen="chat")` يفتح النافذة العائمة).
 - `src/lib/stores/assistant.svelte.ts`: الإعدادات والمحادثات والخط الزمني (`user | assistant | tool | error`)، وتحويل صفوف التخزين إلى خط زمني (`messagesToTimeline`)، ومخفّض أحداث البث (`handleEvent`).
 - `src/lib/format.ts`: تنسيق التواريخ/الأرقام العربية و`modelDisplayName(id)` لعرض أسماء الموديلات بشكل مقروء (مثل `deepseek-v4.1-flash:free` → «DeepSeek V4.1 Flash (مجاني)»).
-- `src/App.svelte`: الهيكل (شريط جانبي RTL + شريط علوي + محتوى + زر/نافذة المساعد العائمة)؛ عند الإقلاع `bootstrap` ثم مزامنة خلفية إن وُجد حساب.
+- `src/App.svelte`: الهيكل (شريط جانبي RTL + شريط علوي + محتوى + زر/نافذة المساعد العائمة)؛ عند الإقلاع `bootstrap` ثم مزامنة خلفية إن وُجد حساب، واختصارات لوحة المفاتيح (`Alt` + `1`…`8` للشاشات، `Esc` لإغلاق نافذة المساعد).
 - الشاشات: `Login` (مع حسابات محفوظة قابلة للضغط للدخول الفوري), `Dashboard`, `Timetable` (الأيام عموداً يميناً والأوقات صفاً علوياً), `Exams`, `Courses` (قائمة/تفاصيل + تبويبات محاضرات/حضور/أعمال الفصل + تركيز المقرر من المساعد)، `Transcript`, `Plan` (تصفية الكل/متاح/غير متاح/منجز + حالات عربية + متطلب سابق للمقررات المغلقة), `Contact`, `Result`, `Assistant` (يدعم وضعاً كاملاً ووضعاً مدمجاً للنافذة العائمة مع قائمة محادثات منسدلة), `AssistantWidget` (الزر العائم أسفل يسار الشاشة + النافذة الصغيرة **القابلة للتحجيم** من الأعلى/اليمين/الزاوية عبر Pointer Events مع حفظ الحجم في `localStorage['cit.chatSize']`), `Settings` (الحساب، المظهر + إظهار الصورة، المساعد بمُحدِّد مزوّد ومُنتقي موديل بالأسماء المعروضة، الخصوصية), `PrintDoc` + `PdfResultDialog` (مستند الطباعة ونافذة نجاح التصدير).
-- `Topbar.svelte`: زر «حفظ PDF» بجانب عنوان الشاشة للشاشات المدعومة (حالة تحميل أثناء الإنشاء).
+- `Topbar.svelte`: زر «حفظ PDF» بجانب عنوان الشاشة للشاشات المدعومة (حالة تحميل أثناء الإنشاء)، وزر «إصدار جديد» عند توفّر تحديث (فتح صفحة التنزيل أو الإخفاء).
 - الحركات: انتقال `view-in` خفيف عند تغيير الشاشة (عبر `{#key app.screen}`)، `pop-in` للنافذة العائمة، حركة بطاقات المؤشرات عند المرور، واحترام `prefers-reduced-motion`.
 - الأمان في العرض: `renderMarkdown` يهرّب HTML أولاً ثم يبني Markdown محدوداً (لا روابط قابلة للنقر)، ولا تُستخدم أي موارد خارجية؛ خط Tajawal والأيقونات محلية.
 - كل الشاشات تعمل بوضعين فاتح/داكن (متغيّرات CSS في `app.css`: `--hero-*` للبطاقات المميزة، `--side-*` للشريط الجانبي، `--login-*`، `--toast-*`)؛ الوضع الفاتح فاتح بالكامل (شريط جانبي فاتح وبطاقات دافئة) والداكن رمادي داكن بهوية برتقالية.
@@ -160,5 +161,5 @@
 
 - **HTTP مباشر + تحليل HTML** بدل webview مضمّن: أخفّ، أسرع، آمن، ويعمل دون فتح نافذة متصفح.
 - **Rust للأدوات والحسابات**: النموذج لا يحسب تواريخ/نسب بنفسه؛ يستلم حقائق جاهزة.
-- **لا أدوات كتابة**: تقليل المخاطر إلى الحد الأدنى في 1.0.
+- **لا أدوات كتابة**: تقليل المخاطر إلى الحد الأدنى في الإصدارات الحالية.
 - **معرّفات الأقسام والأخطاء ثابتة إنجليزية** (`dashboard`, `network`, ...) والرسائل عربية للعرض.

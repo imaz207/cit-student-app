@@ -132,7 +132,7 @@
 - عند رفض المزوّد للأدوات (`supportsTools=false`) يظهر تنبيه مع زر «إعادة المحاولة بالأدوات» (يعيد `supportsTools` إلى `null`)، وتُعرض شارة «وضع السياق المختصر» على الردود التي استخدمت التراجع التلقائي.
 - بعد نجاح الاختبار أو جلب الموديلات تُعاد قراءة الإعدادات من الخادم (`refreshState`) لمزامنة الواجهة مع القيم المنظَّفة والمخزّنة.
 
-### حدود التقوية (م4)
+### حدود الأمان
 
 - رسالة المستخدم ≤ 8000 حرف (`MAX_USER_MESSAGE_CHARS`)، وعنوان المحادثة يُسطَّح ويُقصّ إلى 120 حرفاً.
 - `providerId` يُنقّى إلى `[A-Za-z0-9._:-]` بحد 64 حرفاً، ويُرفض في عمليات المفاتيح أي معرّف غير صالح.
@@ -148,13 +148,13 @@
 - `list_conversations(account_id)`, `create_conversation`, `rename_conversation`, `delete_conversation(account_id, id)`, `messages(id)`.
 - `run_turn(RunRequest { account_id, conversation_id?, text, backend, tx, cancel })`.
 
-## تجربة المزوّد الحقيقي (Token Harbor)
+## إعداد Token Harbor (المزوّد الافتراضي)
 
-- **Base URL**: `https://tokenharbor.ai/v1` (مضبوط افتراضياً في الإعداد الجاهز `token-harbor`).
-- **الموديل الافتراضي**: `deepseek-v4.1-flash:free` — «DeepSeek V4.1 Flash (Free)»: حصة مجانية بدون فوترة، سياق 1M، ويدعم استدعاء الأدوات.
-- **المطلوب من المستخدم**: مفتاح API فقط (يبدأ بـ `thk_live_...`) من لوحة Token Harbor ← يُدخل في شاشة الإعدادات (أو `--ai-api-key` للـ CLI)، ولا يُشارك في المحادثات.
-- حدود الحصة المجانية موضحة في صفحة Rate limits بوثائق Token Harbor.
-- الإعدادات القديمة المحفوظة بحقول Base URL/الموديل فارغة تُكمَّل تلقائياً من الإعداد الجاهز عند التحميل (`AssistantService::settings`).
+- **Base URL**: `https://tokenharbor.ai/v1` (مضبوط مسبقاً في الإعداد الجاهز `token-harbor`).
+- **الموديل الافتراضي**: `deepseek-v4.1-flash:free` (يظهر باسم «DeepSeek V4.1 Flash (مجاني)»)، ويدعم استدعاء الأدوات.
+- **المطلوب من المستخدم**: مفتاح API فقط (يبدأ بـ `thk_live_...`) من لوحة Token Harbor، يُدخل في شاشة الإعدادات (أو عبر `--ai-api-key` في `cit-cli`).
+- تخضع الحصص والحدود لسياسة المزوّد.
+- الإعدادات القديمة المحفوظة بحقول Base URL أو الموديل فارغة تُكمَّل تلقائياً من الإعداد الجاهز عند التحميل (`AssistantService::settings`).
 - اختبارات المزوّد الآلية تجري على خوادم wiremock محلية (بث SSE، JSON عادي، أخطاء 400/401/404/429، انقسام UTF-8 عبر الحزم، الإلغاء).
 
 ```powershell

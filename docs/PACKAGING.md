@@ -1,25 +1,24 @@
-# الحزم والتوزيع والنشر
+# التغليف والتوزيع
 
-يصف هذا المستند كيف يُبنى إصدار Windows من التطبيق (مثبّت NSIS + نسخة محمولة)، وكيف يُنشر على
-GitHub. الإصدار الحالي **1.1.0**.
+يصف هذا المستند كيف يُبنى إصدار Windows من التطبيق (مثبّت NSIS ونسخة محمولة)، وكيف يُنشر على
+GitHub.
 
 ## المخرجات
 
-بعد تشغيل سكربت الحزم تصبح الملفات الجاهزة للتوزيع في `release\v<version>\` (مجلد محلي غير متعقَّب في git):
+ينتج سكربت الحزم ملفات التوزيع في `release\v<version>\` (مجلد محلي غير متعقَّب في git):
 
-| الملف (للإصدار 1.1.0) | الوصف |
+| الملف | الوصف |
 | --- | --- |
-| `CIT-Student_1.1.0_x64-setup.exe` | مثبّت NSIS (للمستخدم الحالي، بلا حاجة لصلاحيات مدير) |
-| `CIT-Student_1.1.0_x64-portable.exe` | النسخة المحمولة (نفس الملف التنفيذي مع الواجهة المضمّنة، بلا تثبيت) |
+| `CIT-Student_<version>_x64-setup.exe` | مثبّت NSIS للمستخدم الحالي، بلا حاجة لصلاحيات مدير |
+| `CIT-Student_<version>_x64-portable.exe` | نسخة محمولة: نفس الملف التنفيذي مع الواجهة المضمّنة، بلا تثبيت |
 | `SHA256SUMS.txt` | بصمات SHA-256 للملفين |
 
-نسخة Tauri الخام تبقى أيضاً في `target\release\` و`target\release\bundle\nsis\`.
+تبقى نسخة Tauri الخام أيضاً في `target\release\` و`target\release\bundle\nsis\`.
 
 ## بناء الحزمة
 
 ```powershell
-# الطريقة الموصى بها: svelte-check ثم cargo test ثم clippy (بـ -D warnings)
-# ثم بناء الإصدار (LTO) ومثبّت NSIS وجمع المخرجات
+# فحوصات ثم بناء الإصدار (LTO) ومثبّت NSIS وجمع المخرجات
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1
 
 # تخطّي الفحوصات عندما تكون قد شغّلتها للتو
@@ -36,36 +35,35 @@ npm run tauri -- build
 ماذا يفعل `scripts\package.ps1`:
 
 1. يقرأ الإصدار من `src-tauri/tauri.conf.json` ويطبّع `PATH` (إزالة أي اقتباس شاذ).
-2. يشغّل `npm --prefix ui run check` ثم `cargo test --workspace` ثم `cargo clippy --workspace --all-targets -- -D warnings`
-   (تُتخطّى مع `-SkipChecks`).
+2. يشغّل `npm --prefix ui run check` ثم `cargo test --workspace` ثم
+   `cargo clippy --workspace --all-targets -- -D warnings` (تُتخطّى مع `-SkipChecks`).
 3. يبني الإصدار عبر `npm --prefix ui run tauri -- build`:
-   - `profile.release`: `opt-level = "s"`, LTO, `codegen-units = 1`, `panic = "abort"`, `strip`.
-   - الواجهة تُبنى أولاً (`beforeBuildCommand`) وتُضمَّن في الملف التنفيذي؛ لا يوجد mock تطوير في بناء الإنتاج.
+   - `profile.release`: `opt-level = "s"`، LTO، `codegen-units = 1`، `panic = "abort"`، `strip`.
+   - الواجهة تُبنى أولاً عبر `beforeBuildCommand` وتُضمَّن في الملف التنفيذي، ولا يوجد mock
+     تطوير في بناء الإنتاج.
 4. ينسخ المثبّت والنسخة المحمولة إلى `release\v<version>\` بأسماء بدون مسافات (مناسبة لروابط
-   التنزيل وGitHub Releases)، يحسب SHA-256 لكل منهما، يفحص حالة التوقيع، ويتأكد أن نسخة الملف
+   التنزيل وGitHub Releases)، ويحسب SHA-256 لكل منهما في `SHA256SUMS.txt`، ويتأكد أن نسخة الملف
    التنفيذي تطابق إصدار `tauri.conf.json`.
 
 ## المثبّت (NSIS)
 
 الإعدادات في `src-tauri/tauri.conf.json` تحت `bundle`:
 
-- **`productName`**: `CIT Student`، **`identifier`**: `ly.edu.cit.student`، **الإصدار**: `1.1.0`
-  (يجب أن تتطابق ثلاثة أماكن عند رفع الإصدار: `Cargo.toml` في `[workspace.package]`،
-  `src-tauri/tauri.conf.json`، `ui/package.json`).
+- **`productName`**: `CIT Student`، **`identifier`**: `ly.edu.cit.student`. يجب أن يتطابق الإصدار
+  في ثلاثة أماكن: `[workspace.package]` في `Cargo.toml`، و`src-tauri/tauri.conf.json`،
+  و`ui/package.json`.
 - **`installMode: currentUser`**: التثبيت للمستخدم الحالي فقط (بدون UAC ولا صلاحيات مدير) في
   `%LOCALAPPDATA%\CIT Student`.
-- **اللغات**: `["Arabic", "English"]` — يختار المثبّت لغة النظام تلقائياً (العربية أولاً، والإنجليزية
-  إن كانت لغة النظام إنجليزية)، بلا نافذة اختيار لغة. رسائل Tauri المخصّصة مترجمة في
-  `src-tauri/nsis/Arabic.nsh` (نسخة مصقولة من ترجمة Tauri الرسمية).
-- **الهوية البصرية**: أيقونة المثبّت/المُزيل `icons/icon.ico`، صورة الترويسة
-  `nsis/installer-header.bmp` (150×57) والشريط الجانبي `nsis/installer-sidebar.bmp` (164×314)
-  بنفس برتقالي/رمادي التطبيق وشعار التخرج.
-- **WebView2**: `embedBootstrapper` (يُضمَّن برنامج التثبيت الصغير داخل المثبّت؛ إن كان WebView2
-  غير موجود على الجهاز ينزّله المثبّت تلقائياً بصمت — وهو مثبَّت أصلاً على Windows 11 ومعظم
-  أجهزة Windows 10).
-- **`allowDowngrades: false`**: لا يُسمح بتثبيت إصدار أقدم فوق إصدار أحدث (في الوضع الصامت).
-- **الضغط**: LZMA (أصغر حجم للمثبّت).
-- **الاختصارات**: اختصار في قائمة ابدأ (واختصار سطح المكتب اختياري في صفحة الإنهاء) واسم
+- **اللغات**: `["Arabic", "English"]` — يختار المثبّت لغة النظام تلقائياً (العربية أولاً،
+  والإنجليزية إن كانت لغة النظام إنجليزية) بلا نافذة اختيار لغة. رسائل Tauri المخصّصة مترجمة في
+  `src-tauri/nsis/Arabic.nsh`.
+- **الهوية البصرية**: أيقونة المثبّت والمُزيل `icons/icon.ico`، وصورة الترويسة
+  `nsis/installer-header.bmp` (150×57)، والشريط الجانبي `nsis/installer-sidebar.bmp` (164×314).
+- **WebView2**: `embedBootstrapper` — يُضمَّن برنامج التثبيت الصغير داخل المثبّت، وإن كان WebView2
+  غير موجود على الجهاز ينزّله المثبّت تلقائياً بصمت.
+- **`allowDowngrades: false`**: لا يُسمح بتثبيت إصدار أقدم فوق إصدار أحدث في الوضع الصامت.
+- **الضغط**: LZMA.
+- **الاختصارات**: اختصار في قائمة ابدأ (واختصار سطح المكتب اختياري في صفحة الإنهاء)، واسم
   البرنامج في «التطبيقات والميزات» مع مُزيل `uninstall.exe`.
 - **البيانات**: المثبّت لا يضمّن أي بيانات مستخدم أو مفاتيح؛ قاعدة البيانات المحلية
   (`%LOCALAPPDATA%\cit-student-app\cit.db`) والأسرار (Windows Credential Manager) تبقى كما هي
@@ -73,88 +71,80 @@ npm run tauri -- build
 
 ## التوقيع الرقمي
 
-**الإصدارات غير موقّعة رقمياً بقرار المشروع** — لا حاجة لشهادة توقيع ولا لإجراءات إضافية.
-عند أول تشغيل قد يُظهر Windows SmartScreen تحذير «ناشر غير معروف»؛ هذا طبيعي لأي مثبّت غير موقّع
-ولا يؤثر على عمل التطبيق (اضغط «مزيد من المعلومات» ثم «التشغيل على أي حال»).
+الإصدارات غير موقّعة رقمياً بقرار المشروع؛ لا توجد شهادة توقيع ولا خطوات إضافية مطلوبة. عند أول
+تشغيل قد يُظهر Windows SmartScreen تحذير «ناشر غير معروف» — اضغط «مزيد من المعلومات» ثم «التشغيل
+على أي حال». التوزيع عبر GitHub Releases مع `SHA256SUMS.txt` يتيح التحقق من سلامة الملفات
+بصرياً:
 
-> ملاحظة للمستقبل فقط: يحتفظ `scripts\package.ps1` بخيار اختياري `-CertThumbprint` لمن أراد
-> توقيع إصدار لاحقاً بشهادة Authenticode (انظر `Get-Help .\scripts\package.ps1 -Full`)، وهو غير
-> مستخدم في هذا المشروع.
+```powershell
+Get-FileHash ".\CIT-Student_<version>_x64-setup.exe" -Algorithm SHA256
+```
 
 ## النشر على GitHub
 
-- **المستودع العام**: <https://github.com/imaz207/cit-student-app> (ترخيص MIT).
-- **الإصدارات المنشورة**:
-  - `v1.0.0` — أول إصدار (المثبّت + النسخة المحمولة + `SHA256SUMS.txt`).
-  - `v1.1.0` — إشعار التحديثات، بحث وتصفية، اختصارات لوحة مفاتيح، CI، صور وتوثيق.
-  - أحدث إصدار: <https://github.com/imaz207/cit-student-app/releases/latest>
-- **التحديث التلقائي**: التطبيق لا يثبّت تحديثات بنفسه؛ عند التشغيل يطلب (طلب عام مجهول) آخر
-  إصدار من `https://api.github.com/repos/imaz207/cit-student-app/releases/latest`، وإن وُجد أحدث
+- المستودع: <https://github.com/imaz207/cit-student-app> (ترخيص MIT).
+- الإصدارات المنشورة: <https://github.com/imaz207/cit-student-app/releases> (أحدث إصدار:
+  <https://github.com/imaz207/cit-student-app/releases/latest>).
+- **إشعار التحديثات في التطبيق**: لا يثبّت التطبيق التحديثات بنفسه؛ عند التشغيل يطلب (طلب عام
+  مجهول) آخر إصدار من
+  `https://api.github.com/repos/imaz207/cit-student-app/releases/latest`، وإن وُجد إصدار أحدث
   يظهر زر «إصدار جديد» يفتح صفحة التنزيل في المتصفح. يمكن إيقاف التحقق من الإعدادات ← المظهر.
-- **تاريخ git**: لا يحتوي أرقام قيد حقيقية ولا بيانات شخصية، وبريد الكوميتات
-  `226346549+imaz207@users.noreply.github.com`، والوسوم `v1.0.0` و`v1.1.0`.
-- **أدوات النشر**: GitHub CLI (`gh`) مثبتة محمولة في `%LOCALAPPDATA%\Programs\gh\bin\gh.exe`،
-  والحساب مربوط عبر `gh auth login` (بيانات الدخول في Windows Credential Manager)، و
-  `gh auth setup-git` يجعل `git push` يستخدم نفس بيانات الدخول.
 
-خطوات نشر إصدار جديد (مثلاً 1.1.1):
+خطوات نشر إصدار جديد:
 
 ```powershell
-# 1) رفع الإصدار في الأماكن الثلاثة + تحديث CHANGELOG.md (وأيضاً package.json إن لزم)
+# 1) تحديث الإصدار في الأماكن الثلاثة + CHANGELOG.md (ثم package-lock.json)
 # 2) بناء الحزمة وجمع المخرجات
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1
 
-# 3) تأكيد الإصدار ثم الوسم والدفع
+# 3) تأكيد التغييرات ثم الوسم والدفع
 git add -A
-git commit -m "Release 1.1.1"
-git tag v1.1.1
+git commit -m "Release X.Y.Z"
+git tag vX.Y.Z
 git push origin master --tags
 
-# 4) نشر الإصدار على GitHub مع الملفات الثلاثة (من جذر المستودع)
-gh release create v1.1.1 `
-  "release\v1.1.1\CIT-Student_1.1.1_x64-setup.exe" `
-  "release\v1.1.1\CIT-Student_1.1.1_x64-portable.exe" `
-  "release\v1.1.1\SHA256SUMS.txt" `
-  --title "CIT Student 1.1.1" `
+# 4) نشر الإصدار على GitHub مع الملفات الثلاثة
+gh release create vX.Y.Z `
+  "release\vX.Y.Z\CIT-Student_X.Y.Z_x64-setup.exe" `
+  "release\vX.Y.Z\CIT-Student_X.Y.Z_x64-portable.exe" `
+  "release\vX.Y.Z\SHA256SUMS.txt" `
+  --title "CIT Student X.Y.Z" `
   --notes-file CHANGELOG.md --latest
 ```
 
-- `gh` ليس في `PATH` افتراضياً في هذه البيئة؛ استخدم المسار الكامل
-  `& "$env:LOCALAPPDATA\Programs\gh\bin\gh.exe"` أو أضف مجلده إلى `PATH`.
-- يمكن أيضاً رفع الملفات الثلاثة يدوياً إلى أي مساحة توزيع إضافية (Google Drive، موقع الكلية…)،
-  مع نشر `SHA256SUMS.txt` بجانبها ليتحقق الطالب من سلامة التنزيل:
-  `Get-FileHash ".\CIT-Student_1.1.0_x64-setup.exe" -Algorithm SHA256`.
+يمكن أيضاً رفع الملفات الثلاثة يدوياً إلى أي مساحة توزيع إضافية مع `SHA256SUMS.txt` بجانبها.
 
-## اختبار دخان للمثبّت
+## التحقق من الحزمة
 
-بدون أي نوافذ مرئية (مناسب للتحقق الآلي):
+بدون أي نوافذ مرئية:
 
 ```powershell
 # تثبيت صامت
-Start-Process -FilePath "release\v1.1.0\CIT-Student_1.1.0_x64-setup.exe" -ArgumentList "/S" -Wait
+Start-Process -FilePath "release\v<version>\CIT-Student_<version>_x64-setup.exe" -ArgumentList "/S" -Wait
 Get-ChildItem "$env:LOCALAPPDATA\CIT Student" -ErrorAction SilentlyContinue
 
 # إلغاء التثبيت بصمت (مع بقاء بيانات المستخدم)
 Start-Process -FilePath "$env:LOCALAPPDATA\CIT Student\uninstall.exe" -ArgumentList "/S" -Wait
 ```
 
-نتائج الاختبار الفعلي للإصدار 1.1.0 (Windows، بدون فتح أي نافذة مرئية):
+ما يجب أن يتحقق منه اختبار الدخان:
 
-- التثبيت الصامت `/S` انتهى بالرمز 0، وأُنشئ المجلد `%LOCALAPPDATA%\CIT Student` ويحتوي
+- التثبيت الصامت ينتهي بالرمز 0، ويُنشئ `%LOCALAPPDATA%\CIT Student` ويحتوي
   `cit-student-app.exe` و`uninstall.exe`.
-- سجل «التطبيقات والميزات» تحت `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall`:
-  `DisplayName = CIT Student`، `DisplayVersion = 1.1.0`، `Publisher = CIT Student App`.
-- أُنشئ اختصار قائمة ابدأ واختصار سطح المكتب.
-- الملف التنفيذي: إصدار الملف 1.1.0، وPE subsystem = 2 (Windows GUI — بلا نافذة CMD).
-- إلغاء التثبيت الصامت `/S` انتهى بالرمز 0 وأزال المجلد والسجل والاختصارات، بينما بقيت قاعدة
-  البيانات المحلية `%LOCALAPPDATA%\cit-student-app\cit.db` سليمة.
-- بصمات `SHA256SUMS.txt` طابقت الملفين، وحالة التوقيع `NotSigned` (الإصدارات غير موقّعة بقرار المشروع).
+- سجل «التطبيقات والميزات» تحت `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall` يحتوي
+  `DisplayName = CIT Student`، و`DisplayVersion` مطابق للإصدار، و`Publisher = CIT Student App`.
+- اختصار قائمة ابدأ واختصار سطح المكتب.
+- إصدار الملف التنفيذي مطابق، وPE subsystem = 2 (Windows GUI — بلا نافذة CMD).
+- إلغاء التثبيت الصامت يزيل المجلد والسجل والاختصارات، وتبقى قاعدة البيانات المحلية
+  `%LOCALAPPDATA%\cit-student-app\cit.db` سليمة.
+- بصمات `SHA256SUMS.txt` تطابق الملفين.
 
 ## استكشاف الأخطاء
 
 - **`tauri` لا يجد `cargo`**: غالباً يوجد اقتباس شاذ في `PATH`؛ السكربت يزيله تلقائياً، ويدوياً:
   `$env:PATH = $env:PATH -replace '"',''`.
-- **`tauri build` يفشل في تنزيل NSIS**: يحتاج أول بناء فقط إلى إنترنت لتنزيل NSIS وملحقاته
+- **فشل تنزيل NSIS أثناء `tauri build`**: يحتاج أول بناء فقط إلى إنترنت لتنزيل NSIS وملحقاته
   (تُخزَّن في `%LOCALAPPDATA%\tauri\NSIS`).
-- **`git push` يطلب تسجيل دخول ولا يكمل**: تأكد من وجود `gh` في `PATH` ثم نفّذ `gh auth setup-git`
-  (يستخدمه `scripts\package.ps1` عند الحاجة عبر إضافة مجلد `gh` إلى `PATH`).
+- **`git push` يطلب تسجيل دخول ولا يكمل**: مع GitHub CLI نفّذ `gh auth setup-git` مرة واحدة.
+- **رسالة `Exit code: 1` بعد أوامر cargo الناجحة في PowerShell**: cargo يكتب تقدّمه على stderr؛
+  الحكم يكون من مخرجات الاختبار (`test result: ok`).
