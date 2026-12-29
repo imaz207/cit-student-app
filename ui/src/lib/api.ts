@@ -7,19 +7,30 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
+  AbsenceReport,
   AccountRecord,
   AiSettings,
+  AnnouncementCache,
+  AnnouncementSyncResult,
   AssistantStateInfo,
   BootstrapInfo,
   CachedData,
+  CalendarExportResult,
   ChatMessage,
   ConnectionCheck,
   Conversation,
+  GpaOverview,
+  GpaSelection,
+  GpaSimulation,
   LoginResult,
   NavigateEvent,
   PdfResult,
+  RemindersSettings,
+  SecurityStatus,
+  StudySettings,
   SyncEvent,
   SyncReport,
+  TodayBriefing,
   TurnEvent,
   UpdateInfo,
 } from './types';
@@ -124,9 +135,49 @@ export const api = {
   assistantDeleteConversation: (conversationId: string) =>
     call<void>('assistant_delete_conversation', { conversationId }),
   assistantActiveTurn: () => call<string | null>('assistant_active_turn'),
-  assistantSend: (conversationId: string | null, text: string) =>
-    call<void>('assistant_send', { conversationId, text }),
+  assistantSend: (conversationId: string | null, text: string, screenContext?: string | null) =>
+    call<void>('assistant_send', {
+      conversationId,
+      text,
+      screenContext: screenContext && screenContext.trim() ? screenContext.trim() : null,
+    }),
   assistantCancel: () => call<void>('assistant_cancel'),
+
+  // ----------------------------------------------------------- announcements
+  announcementsCached: () => call<AnnouncementCache>('announcements_cached'),
+  announcementsSync: () => call<AnnouncementSyncResult>('announcements_sync'),
+  announcementsOpen: (id: number) => call<void>('announcements_open', { id }),
+
+  // ------------------------------------------------------------------ study
+  studySettingsGet: () => call<StudySettings>('study_settings_get'),
+  studySettingsSet: (settings: StudySettings) =>
+    call<StudySettings>('study_settings_set', { settings }),
+  absenceReport: () => call<AbsenceReport>('absence_report'),
+  todayBriefing: () => call<TodayBriefing>('today_briefing'),
+  gpaOverview: () => call<GpaOverview>('gpa_overview'),
+  gpaSimulate: (selections: GpaSelection[]) =>
+    call<GpaSimulation>('gpa_simulate', { selections }),
+  calendarExport: (kind: 'timetable' | 'exams') =>
+    call<CalendarExportResult>('calendar_export', { kind }),
+
+  // -------------------------------------------------------------- reminders
+  remindersSettingsGet: () => call<RemindersSettings>('reminders_settings_get'),
+  remindersSettingsSet: (settings: RemindersSettings) =>
+    call<RemindersSettings>('reminders_settings_set', { settings }),
+  reminderTest: () => call<void>('reminder_test'),
+
+  // --------------------------------------------------------------- security
+  securityStatus: () => call<SecurityStatus>('security_status'),
+  securitySetPin: (pin: string, currentPin?: string | null) =>
+    call<SecurityStatus>('security_set_pin', {
+      pin,
+      currentPin: currentPin ? currentPin : null,
+    }),
+  securityClearPin: (pin: string) =>
+    call<SecurityStatus>('security_clear_pin', { pin }),
+  securityVerifyPin: (pin: string) =>
+    call<SecurityStatus>('security_verify_pin', { pin }),
+  securityLock: () => call<SecurityStatus>('security_lock'),
 
   // -------------------------------------------------------------------- pdf
   exportPdf: (section: string, theme: 'light' | 'dark') =>
@@ -137,6 +188,7 @@ export const api = {
   // ----------------------------------------------------------------- update
   checkUpdate: () => call<UpdateInfo>('check_update'),
   openLatestRelease: () => call<void>('open_latest_release'),
+  openFeedback: () => call<void>('open_feedback'),
 };
 
 export function onSyncEvent(cb: (ev: SyncEvent) => void): Promise<UnlistenFn> {

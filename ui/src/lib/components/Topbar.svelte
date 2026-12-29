@@ -19,6 +19,12 @@
   const showTerm = $derived(
     app.term.length > 0 && app.screen !== 'settings' && app.screen !== 'chat',
   );
+
+  const calendarKind = $derived.by<'timetable' | 'exams' | null>(() => {
+    if (app.screen === 'timetable') return 'timetable';
+    if (app.screen === 'exams') return 'exams';
+    return null;
+  });
 </script>
 
 <header class="topbar">
@@ -26,6 +32,22 @@
     <h1>{SCREEN_TITLES[app.screen]}</h1>
     {#if showTerm}
       <span class="chip chip-accent">{app.term}</span>
+    {/if}
+    {#if calendarKind}
+      <button
+        type="button"
+        class="btn btn-outline btn-sm cal-btn"
+        onclick={() => app.exportCalendar(calendarKind)}
+        disabled={app.calendarBusy}
+        title="تصدير المواعيد كملف تقويم (.ics) لاستيرادها في تقويم Windows أو Google Calendar"
+      >
+        {#if app.calendarBusy}
+          <span class="spinner spinner-sm"></span>
+        {:else}
+          <Icon name="calendar" size={15} />
+        {/if}
+        <span class="cal-label">{app.calendarBusy ? 'جارٍ التصدير…' : 'تصدير .ics'}</span>
+      </button>
     {/if}
     {#if printable}
       <button
@@ -46,6 +68,18 @@
   </div>
 
   <div class="tb-actions">
+    <button
+      type="button"
+      class="search-trigger"
+      onclick={() => app.openQuickSearch()}
+      title="البحث السريع (Ctrl+K)"
+      aria-label="البحث السريع"
+    >
+      <Icon name="search" size={15} />
+      <span class="search-trigger-text">بحث سريع…</span>
+      <kbd class="search-trigger-kbd">Ctrl K</kbd>
+    </button>
+
     {#if app.updateAvailable}
       <div class="update-pill" role="status">
         <button
@@ -138,17 +172,56 @@
   .tb-title .chip {
     flex: none;
   }
-  .print-btn {
+  .print-btn,
+  .cal-btn {
     flex: none;
     margin-inline-start: 2px;
     height: 32px;
     gap: 6px;
     color: var(--text);
   }
-  .print-btn:hover:not(:disabled) {
+  .print-btn:hover:not(:disabled),
+  .cal-btn:hover:not(:disabled) {
     border-color: var(--accent);
     color: var(--accent);
     background: var(--accent-soft);
+  }
+  .search-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 8px 0 11px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    transition:
+      border-color 0.15s ease,
+      color 0.15s ease,
+      background-color 0.15s ease;
+  }
+  .search-trigger:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+    background: var(--bg-hover);
+  }
+  .search-trigger-text {
+    white-space: nowrap;
+  }
+  .search-trigger-kbd {
+    padding: 1px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    color: var(--text-faint);
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 600;
+    direction: ltr;
   }
   .tb-actions {
     display: flex;
@@ -263,13 +336,24 @@
       max-width: 250px;
     }
   }
-  @media (max-width: 1000px) {
-    .print-label {
+  @media (max-width: 1120px) {
+    .print-label,
+    .cal-label {
       display: none;
     }
-    .print-btn {
+    .print-btn,
+    .cal-btn {
       width: 32px;
       padding: 0;
+    }
+    .search-trigger-text,
+    .search-trigger-kbd {
+      display: none;
+    }
+    .search-trigger {
+      width: 34px;
+      padding: 0;
+      justify-content: center;
     }
   }
   @media (max-width: 1080px) {

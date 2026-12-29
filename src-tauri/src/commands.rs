@@ -16,19 +16,36 @@ use cit_ai::provider::ConnectionCheck;
 use cit_ai::settings::{AiSettings, ProviderPreset};
 use cit_ai::tools::ToolBackend;
 use cit_ai::{AssistantService, RunRequest};
+use cit_core::announcements::AnnouncementSyncResult;
+use cit_core::models::{Announcement, CoursesPage};
 use cit_core::service::CachedData;
 use cit_core::store::{AccountRecord, ChatMessage, Conversation};
+use cit_core::study::{
+    self, AbsenceReport, GpaOverview, GpaSelection, GpaSimulation, StudySettings, TodayBriefing,
+};
 use cit_core::sync::{SyncEvent, SyncReport};
 
 use crate::backend::TauriBackend;
+use crate::calendar::{export_calendar, CalendarExportResult};
 use crate::error::AppError;
+use crate::reminders::{self, RemindersSettings};
+use crate::security::{self, SecurityStatus};
 use crate::state::{ActiveTurn, AppState, EVENT_ASSISTANT, EVENT_SYNC};
+use tauri_plugin_autostart::ManagerExt as _;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapInfo {
     pub account_id: Option<String>,
     pub cached: Option<CachedData>,
+    pub locked: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnouncementCache {
+    pub items: Vec<Announcement>,
+    pub last_checked_at: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -80,6 +97,18 @@ fn validate_api_key(raw: &str) -> Result<&str, AppError> {
     Ok(key)
 }
 
+/// Reject data commands while the optional PIN lock is engaged.
+fn ensure_unlocked(state: &AppState) -> Result<(), AppError> {
+    if state.is_locked() {
+        Err(AppError::new(
+            "locked",
+            "التطبيق مقفل. أدخل رمز القفل للمتابعة.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 fn current_account(state: &AppState) -> Result<String, AppError> {
     state
         .cit
@@ -104,15 +133,24 @@ fn ensure_owned_conversation(state: &AppState, conversation_id: &str) -> Result<
 
 #[tauri::command]
 pub async fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapInfo, AppError> {
+    if state.is_locked() {
+        return Ok(BootstrapInfo {
+            account_id: None,
+            cached: None,
+            locked: true,
+        });
+    }
     let startup = state.cit.startup_state()?;
     Ok(BootstrapInfo {
         account_id: startup.account_id,
         cached: startup.cached,
+        locked: false,
     })
 }
 
 #[tauri::command]
 pub async fn get_cached(state: State<'_, AppState>) -> Result<CachedData, AppError> {
+    ensure_unlocked(&state)?;
     let startup = state.cit.startup_state()?;
     startup
         .cached
@@ -126,6 +164,7 @@ pub async fn login(
     student_id: String,
     password: String,
 ) -> Result<LoginResult, AppError> {
+    ensure_unlocked(&state)?;
     let sid = student_id.trim();
     if sid.is_empty()
         || sid.chars().count() > MAX_STUDENT_ID_CHARS
@@ -158,6 +197,7 @@ pub async fn login_saved(
     state: State<'_, AppState>,
     account_id: String,
 ) -> Result<LoginResult, AppError> {
+    ensure_unlocked(&state)?;
     if !valid_account_id(&account_id) {
         return Err(AppError::new("invalid_input", "معرّف الحساب غير صالح."));
     }
@@ -182,22 +222,33 @@ pub async fn sync_now(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<SyncReport>, AppError> {
-    let _guard = state.sync_lock.lock().await;
-    let emitter = app.clone();
-    let progress = move |ev: SyncEvent| {
-        let _ = emitter.emit(EVENT_SYNC, &ev);
+    ensure_unlocked(&state)?;
+    let report = {
+        let _guard = state.sync_lock.lock().await;
+        let emitter = app.clone();
+        let progress = move |ev: SyncEvent| {
+            let _ = emitter.emit(EVENT_SYNC, &ev);
+        };
+        state.cit.sync_last(Some(&progress)).await?
     };
-    Ok(state.cit.sync_last(Some(&progress)).await?)
+    // Refresh public announcements best-effort alongside the portal sync.
+    {
+        let _guard = state.announcements_lock.lock().await;
+        let _ = state.announcements.sync().await;
+    }
+    Ok(report)
 }
 
 #[tauri::command]
 pub async fn logout(state: State<'_, AppState>) -> Result<(), AppError> {
+    ensure_unlocked(&state)?;
     state.cit.sign_out().await?;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn list_accounts(state: State<'_, AppState>) -> Result<Vec<AccountRecord>, AppError> {
+    ensure_unlocked(&state)?;
     Ok(state.cit.store.list_accounts()?)
 }
 
@@ -206,6 +257,7 @@ pub async fn forget_account(
     state: State<'_, AppState>,
     account_id: String,
 ) -> Result<(), AppError> {
+    ensure_unlocked(&state)?;
     if !valid_account_id(&account_id) {
         return Err(AppError::new("invalid_input", "معرّف الحساب غير صالح."));
     }
@@ -288,6 +340,7 @@ pub async fn assistant_list_models(
 pub async fn assistant_list_conversations(
     state: State<'_, AppState>,
 ) -> Result<Vec<Conversation>, AppError> {
+    ensure_unlocked(&state)?;
     let account_id = current_account(&state)?;
     Ok(state.assistant.list_conversations(&account_id)?)
 }
@@ -297,6 +350,7 @@ pub async fn assistant_conversation_messages(
     state: State<'_, AppState>,
     conversation_id: String,
 ) -> Result<Vec<ChatMessage>, AppError> {
+    ensure_unlocked(&state)?;
     ensure_owned_conversation(&state, &conversation_id)?;
     Ok(state.assistant.messages(&conversation_id)?)
 }
@@ -307,6 +361,7 @@ pub async fn assistant_rename_conversation(
     conversation_id: String,
     title: String,
 ) -> Result<(), AppError> {
+    ensure_unlocked(&state)?;
     ensure_owned_conversation(&state, &conversation_id)?;
     state
         .assistant
@@ -319,6 +374,7 @@ pub async fn assistant_delete_conversation(
     state: State<'_, AppState>,
     conversation_id: String,
 ) -> Result<(), AppError> {
+    ensure_unlocked(&state)?;
     let account_id = current_account(&state)?;
     state
         .assistant
@@ -338,7 +394,9 @@ pub async fn assistant_send(
     state: State<'_, AppState>,
     conversation_id: Option<String>,
     text: String,
+    screen_context: Option<String>,
 ) -> Result<(), AppError> {
+    ensure_unlocked(&state)?;
     let account_id = current_account(&state)?;
     let text = text.trim().to_string();
     if text.is_empty() {
@@ -370,6 +428,8 @@ pub async fn assistant_send(
     let cit = state.cit.clone();
     let assistant = state.assistant.clone();
     let sync_lock = state.sync_lock.clone();
+    let announcements = state.announcements.clone();
+    let announcements_lock = state.announcements_lock.clone();
     let (tx, mut rx) = mpsc::unbounded_channel::<AiEvent>();
 
     let app_for_task = app.clone();
@@ -396,6 +456,9 @@ pub async fn assistant_send(
             account_id.clone(),
             app_for_task.clone(),
             sync_lock,
+            announcements,
+            announcements_lock,
+            screen_context,
         ));
         assistant
             .run_turn(RunRequest {
@@ -430,6 +493,252 @@ pub async fn assistant_cancel(state: State<'_, AppState>) -> Result<(), AppError
         turn.cancel.cancel();
     }
     Ok(())
+}
+
+// ----------------------------------------------------------- announcements
+
+#[tauri::command]
+pub async fn announcements_cached(
+    state: State<'_, AppState>,
+) -> Result<AnnouncementCache, AppError> {
+    ensure_unlocked(&state)?;
+    Ok(AnnouncementCache {
+        items: state.announcements.cached()?,
+        last_checked_at: state.announcements.last_checked_at()?,
+    })
+}
+
+#[tauri::command]
+pub async fn announcements_sync(
+    state: State<'_, AppState>,
+) -> Result<AnnouncementSyncResult, AppError> {
+    ensure_unlocked(&state)?;
+    let _guard = state.announcements_lock.lock().await;
+    Ok(state.announcements.sync().await?)
+}
+
+/// Open an announcement on the official college website in the default browser.
+#[tauri::command]
+pub async fn announcements_open(id: i64) -> Result<(), AppError> {
+    if !(1..=1_000_000_000).contains(&id) {
+        return Err(AppError::new("invalid_input", "رقم الإعلان غير صالح."));
+    }
+    let url = cit_core::parsers::announcement_url(id);
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| AppError::new("open_failed", format!("تعذّر فتح الرابط: {e}")))?;
+    }
+    let _ = url;
+    Ok(())
+}
+
+// ------------------------------------------------------------------- study
+
+fn cached_or_default(state: &AppState) -> Result<CachedData, AppError> {
+    Ok(state.cit.startup_state()?.cached.unwrap_or_default())
+}
+
+fn absence_for(cached: &CachedData, threshold: f64) -> AbsenceReport {
+    let empty = CoursesPage::default();
+    let page = cached.courses.as_ref().unwrap_or(&empty);
+    study::evaluate_absence(page, cached.dashboard.as_ref(), threshold)
+}
+
+#[tauri::command]
+pub async fn study_settings_get(state: State<'_, AppState>) -> Result<StudySettings, AppError> {
+    ensure_unlocked(&state)?;
+    Ok(study::load_study_settings(&state.cit.store)?)
+}
+
+#[tauri::command]
+pub async fn study_settings_set(
+    state: State<'_, AppState>,
+    settings: StudySettings,
+) -> Result<StudySettings, AppError> {
+    ensure_unlocked(&state)?;
+    Ok(study::save_study_settings(&state.cit.store, &settings)?)
+}
+
+#[tauri::command]
+pub async fn absence_report(state: State<'_, AppState>) -> Result<AbsenceReport, AppError> {
+    ensure_unlocked(&state)?;
+    let cached = cached_or_default(&state)?;
+    let settings = study::load_study_settings(&state.cit.store)?;
+    Ok(absence_for(&cached, settings.absence_threshold))
+}
+
+#[tauri::command]
+pub async fn today_briefing(state: State<'_, AppState>) -> Result<TodayBriefing, AppError> {
+    ensure_unlocked(&state)?;
+    let cached = cached_or_default(&state)?;
+    let settings = study::load_study_settings(&state.cit.store)?;
+    let report = absence_for(&cached, settings.absence_threshold);
+    Ok(study::today_briefing(
+        chrono::Local::now().naive_local(),
+        cached.timetable.as_ref(),
+        cached.exams.as_ref(),
+        Some(&report),
+    ))
+}
+
+#[tauri::command]
+pub async fn gpa_overview(state: State<'_, AppState>) -> Result<GpaOverview, AppError> {
+    ensure_unlocked(&state)?;
+    let cached = cached_or_default(&state)?;
+    Ok(study::gpa_overview(
+        cached.transcript.as_ref(),
+        cached.courses.as_ref(),
+    ))
+}
+
+#[tauri::command]
+pub async fn gpa_simulate(
+    state: State<'_, AppState>,
+    selections: Vec<GpaSelection>,
+) -> Result<GpaSimulation, AppError> {
+    ensure_unlocked(&state)?;
+    let cached = cached_or_default(&state)?;
+    Ok(study::gpa_simulate(
+        cached.transcript.as_ref(),
+        cached.courses.as_ref(),
+        &selections,
+    )?)
+}
+
+#[tauri::command]
+pub async fn calendar_export(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    kind: String,
+) -> Result<CalendarExportResult, AppError> {
+    ensure_unlocked(&state)?;
+    export_calendar(&app, &state, kind.trim())
+}
+
+// --------------------------------------------------------------- reminders
+
+#[tauri::command]
+pub async fn reminders_settings_get(
+    state: State<'_, AppState>,
+) -> Result<RemindersSettings, AppError> {
+    ensure_unlocked(&state)?;
+    Ok(reminders::load_settings(&state.cit.store))
+}
+
+#[tauri::command]
+pub async fn reminders_settings_set(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: RemindersSettings,
+) -> Result<RemindersSettings, AppError> {
+    ensure_unlocked(&state)?;
+    let saved = reminders::save_settings(&state.cit.store, &settings)?;
+    let autolaunch = app.autolaunch();
+    if saved.autostart {
+        autolaunch.enable().map_err(|e| {
+            AppError::new(
+                "autostart_failed",
+                format!("تعذّر تفعيل بدء التشغيل التلقائي مع ويندوز: {e}"),
+            )
+        })?;
+    } else {
+        // Removing a value that was never created is harmless; ignore errors.
+        let _ = autolaunch.disable();
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+pub async fn reminder_test(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    ensure_unlocked(&state)?;
+    reminders::send_test(&app);
+    Ok(())
+}
+
+// ---------------------------------------------------------------- security
+
+#[tauri::command]
+pub async fn security_status(state: State<'_, AppState>) -> Result<SecurityStatus, AppError> {
+    Ok(SecurityStatus {
+        has_pin: security::has_pin(state.cit.secrets.as_ref())?,
+        locked: state.is_locked(),
+    })
+}
+
+/// Set or change the PIN. Changing an existing PIN requires `currentPin`.
+#[tauri::command]
+pub async fn security_set_pin(
+    state: State<'_, AppState>,
+    pin: String,
+    current_pin: Option<String>,
+) -> Result<SecurityStatus, AppError> {
+    ensure_unlocked(&state)?;
+    let secrets = state.cit.secrets.as_ref();
+    if security::has_pin(secrets)? {
+        let ok = match current_pin.as_deref() {
+            Some(current) => security::verify_pin(secrets, current)?,
+            None => false,
+        };
+        if !ok {
+            return Err(AppError::new("invalid_pin", "رمز القفل الحالي غير صحيح."));
+        }
+    }
+    security::set_pin(secrets, &pin)?;
+    Ok(SecurityStatus {
+        has_pin: true,
+        locked: false,
+    })
+}
+
+/// Disable the lock (requires the current PIN; there is no recovery).
+#[tauri::command]
+pub async fn security_clear_pin(
+    state: State<'_, AppState>,
+    pin: String,
+) -> Result<SecurityStatus, AppError> {
+    ensure_unlocked(&state)?;
+    let secrets = state.cit.secrets.as_ref();
+    if !security::verify_pin(secrets, &pin)? {
+        return Err(AppError::new("invalid_pin", "رمز القفل غير صحيح."));
+    }
+    security::clear_pin(secrets)?;
+    state.set_locked(false);
+    Ok(SecurityStatus {
+        has_pin: false,
+        locked: false,
+    })
+}
+
+#[tauri::command]
+pub async fn security_verify_pin(
+    state: State<'_, AppState>,
+    pin: String,
+) -> Result<SecurityStatus, AppError> {
+    let secrets = state.cit.secrets.as_ref();
+    if security::verify_pin(secrets, &pin)? {
+        state.set_locked(false);
+        Ok(SecurityStatus {
+            has_pin: true,
+            locked: false,
+        })
+    } else {
+        Err(AppError::new("invalid_pin", "رمز القفل غير صحيح."))
+    }
+}
+
+#[tauri::command]
+pub async fn security_lock(state: State<'_, AppState>) -> Result<SecurityStatus, AppError> {
+    let has_pin = security::has_pin(state.cit.secrets.as_ref())?;
+    if has_pin {
+        state.set_locked(true);
+    }
+    Ok(SecurityStatus {
+        has_pin,
+        locked: has_pin,
+    })
 }
 
 #[cfg(test)]

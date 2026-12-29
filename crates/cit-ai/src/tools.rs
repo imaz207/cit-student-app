@@ -13,6 +13,9 @@ use serde_json::{json, Map, Value};
 
 use cit_core::models::*;
 use cit_core::service::CachedData;
+use cit_core::study::{
+    evaluate_absence, gpa_overview, gpa_simulate, today_briefing, GpaSelection, StudySettings,
+};
 use cit_core::sync::{SectionOutcome, SyncReport};
 
 // ------------------------------------------------------------------ backend
@@ -82,12 +85,25 @@ pub trait ToolBackend: Send + Sync {
     async fn sync_now(&self) -> SyncToolOutcome;
     /// Ask the UI to open a screen with optional params.
     fn navigate(&self, screen: &str, params: Value) -> Result<(), String>;
+    /// Short description of the screen the user is currently viewing.
+    fn screen_context(&self) -> Option<String> {
+        None
+    }
+    /// The user's study settings (absence threshold). Defaults are used when
+    /// no settings were saved.
+    fn study_settings(&self) -> StudySettings {
+        StudySettings::default()
+    }
+    /// Locally cached college announcements (public data, no account needed).
+    async fn announcements(&self) -> Result<Vec<Announcement>, String> {
+        Err("إعلانات الكلية غير متاحة في هذه البيئة.".to_string())
+    }
 }
 
 // -------------------------------------------------------------- tool engine
 
 /// Screens the assistant may navigate to.
-pub const ALLOWED_SCREENS: [&str; 10] = [
+pub const ALLOWED_SCREENS: [&str; 11] = [
     "dashboard",
     "timetable",
     "exams",
@@ -96,6 +112,7 @@ pub const ALLOWED_SCREENS: [&str; 10] = [
     "plan",
     "contact",
     "result",
+    "announcements",
     "settings",
     "chat",
 ];
@@ -110,6 +127,7 @@ pub fn screen_label(screen: &str) -> &'static str {
         "plan" => "المقررات المطلوبة",
         "contact" => "التواصل",
         "result" => "نتيجة الفصل",
+        "announcements" => "الإعلانات",
         "settings" => "الإعدادات",
         "chat" => "المساعد الذكي",
         _ => "شاشة غير معروفة",
@@ -128,6 +146,10 @@ pub fn tool_label(name: &str) -> &'static str {
         "get_coursework" => "أعمال الفصل",
         "get_transcript" => "كشف الدرجات",
         "get_plan" => "الخطة الدراسية",
+        "get_today_briefing" => "ملخص اليوم",
+        "evaluate_absence" => "تقييم الحرمان",
+        "get_announcements" => "إعلانات الكلية",
+        "simulate_gpa" => "حساب المعدل المتوقع",
         "get_contact_messages" => "رسائل التواصل",
         "sync_now" => "تحديث البيانات من المنظومة",
         "navigate" => "فتح شاشة",
@@ -257,8 +279,50 @@ impl ToolEngine {
                 json!({"type": "object", "properties": {}}),
             ),
             tool_def(
+                "get_today_briefing",
+                "ملخص اليوم للطالب: اليوم الحالي، أقرب محاضرة (جارية أو قادمة) مع وقتها ومكانها، أقرب امتحان قادم وكم يوماً بقي له، وأكثر مقرر يحتاج انتباهاً في الغياب. محسوب بالكامل في الخادم بتوقيت الجهاز.",
+                json!({"type": "object", "properties": {}}),
+            ),
+            tool_def(
+                "evaluate_absence",
+                "تقييم الحرمان لكل مقرر بناءً على نسبة الغياب المسجلة في المنظومة وحد الحرمان الذي اختاره الطالب في الإعدادات (افتراضياً 25%). الحرمان يكون فقط عندما تتجاوز النسبة الحد بشكل صارم (المساواة ليست حرماناً)، ولكل من النظري والعملي على حدة. يعيد حالة كل مقرر (محروم/قريب/آمن/غير معروف) والساعات المتبقية.",
+                json!({"type": "object", "properties": {}}),
+            ),
+            tool_def(
+                "get_announcements",
+                "أحدث إعلانات الكلية الرسمية من موقع الكلية (العنوان، التصنيف، التاريخ، المقتطف، والنص الكامل إن كان محفوظاً). استخدمها للإجابة عن أسئلة مثل «آخر إعلانات الكلية» أو «هل يوجد إعلان عن الامتحانات».",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "عدد الإعلانات المطلوب (1 إلى 10، الافتراضي 5)."}
+                    }
+                }),
+            ),
+            tool_def(
+                "simulate_gpa",
+                "حساب المعدل الفصلي والتراكمي المتوقع (تقديري وليس رسمياً) بناءً على درجات افتراضية لمقررات الفصل الحالي. مرّر قائمة grades لكل مقرر تريد تقديره. قيم التقدير الرقمية تكون بنفس مقياس كشف الدرجات (تظهر في gradeScale ضمن نتيجة الأداة).",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "grades": {
+                            "type": "array",
+                            "description": "قائمة المقررات مع التقدير المتوقع لكل منها.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "course": {"type": "string", "description": "اسم المقرر أو رمزه."},
+                                    "grade": {"type": "number", "description": "قيمة التقدير المتوقعة (مثل 4.0 أو 3.5)."}
+                                },
+                                "required": ["course", "grade"]
+                            }
+                        }
+                    },
+                    "required": ["grades"]
+                }),
+            ),
+            tool_def(
                 "sync_now",
-                "تحديث بيانات الطالب الآن من منظومة الكلية عبر الإنترنت. استخدمها إذا طلب المستخدم التحديث أو إذا كانت البيانات المحفوظة ناقصة/قديمة.",
+                "تحديث بيانات الطالب الآن من منظومة الكلية عبر الإنترنت، مع تحديث إعلانات الكلية. استخدمها إذا طلب المستخدم التحديث أو إذا كانت البيانات المحفوظة ناقصة/قديمة.",
                 json!({"type": "object", "properties": {}}),
             ),
             tool_def(
@@ -270,7 +334,7 @@ impl ToolEngine {
                         "screen": {
                             "type": "string",
                             "enum": ALLOWED_SCREENS,
-                            "description": "الشاشة المطلوبة: dashboard الرئيسية، timetable الجدول، exams الامتحانات، courses المقررات، transcript كشف الدرجات، plan الخطة، contact التواصل، result النتيجة، settings الإعدادات."
+                            "description": "الشاشة المطلوبة: dashboard الرئيسية، timetable الجدول، exams الامتحانات، courses المقررات، transcript كشف الدرجات، plan الخطة، contact التواصل، result النتيجة، announcements الإعلانات، settings الإعدادات."
                         },
                         "params": {
                             "type": "object",
@@ -501,6 +565,131 @@ impl ToolEngine {
                 }
                 Ok((format!("رسائل التواصل: {}", contact.messages.len()), value))
             }
+            "get_today_briefing" => {
+                let data = self.require_data().await?;
+                let threshold = self.backend.study_settings().absence_threshold;
+                let report = data
+                    .courses
+                    .as_ref()
+                    .map(|page| evaluate_absence(page, data.dashboard.as_ref(), threshold));
+                let briefing = today_briefing(
+                    Local::now().naive_local(),
+                    data.timetable.as_ref(),
+                    data.exams.as_ref(),
+                    report.as_ref(),
+                );
+                let mut value =
+                    serde_json::to_value(&briefing).map_err(|e| e.to_string())?;
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("ok".into(), json!(true));
+                }
+                Ok((format!("ملخص يوم {}", briefing.weekday), value))
+            }
+            "evaluate_absence" => {
+                let data = self.require_data().await?;
+                let page = data
+                    .courses
+                    .as_ref()
+                    .ok_or("بيانات المقررات والحضور غير متوفرة محلياً. استخدم sync_now لتحديث البيانات.")?;
+                let threshold = self.backend.study_settings().absence_threshold;
+                let report = evaluate_absence(page, data.dashboard.as_ref(), threshold);
+                let mut value =
+                    serde_json::to_value(&report).map_err(|e| e.to_string())?;
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("ok".into(), json!(true));
+                }
+                let summary = format!(
+                    "تقييم الحرمان (الحد {}%): {} مقرر متجاوز، {} مقترب",
+                    threshold, report.deprived_count, report.near_count
+                );
+                Ok((summary, value))
+            }
+            "get_announcements" => {
+                let items = self.backend.announcements().await?;
+                let limit = args
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(5)
+                    .clamp(1, 10) as usize;
+                let total = items.len();
+                let list: Vec<Value> = items
+                    .into_iter()
+                    .take(limit)
+                    .map(|a| {
+                        let body = a.body.unwrap_or_default();
+                        let body: String = body.chars().take(2500).collect();
+                        let date = if a.date_text.trim().is_empty() {
+                            a.published_at
+                        } else {
+                            Some(a.date_text)
+                        };
+                        json!({
+                            "id": a.id,
+                            "category": a.category,
+                            "title": a.title,
+                            "date": date,
+                            "excerpt": a.excerpt,
+                            "body": if body.trim().is_empty() { Value::Null } else { json!(body) },
+                            "url": a.url,
+                        })
+                    })
+                    .collect();
+                if total == 0 {
+                    return Err(
+                        "لم تُجلب إعلانات الكلية بعد. استخدم sync_now لتحديث البيانات ثم أعد المحاولة."
+                            .to_string(),
+                    );
+                }
+                let value = json!({"ok": true, "total": total, "announcements": list});
+                Ok((format!("إعلانات الكلية: {total} إعلان متاح"), value))
+            }
+            "simulate_gpa" => {
+                let data = self.require_data().await?;
+                let page = data
+                    .courses
+                    .as_ref()
+                    .ok_or("بيانات المقررات غير متوفرة محلياً. استخدم sync_now لتحديث البيانات.")?;
+                let overview = gpa_overview(data.transcript.as_ref(), Some(page));
+                let grades = args
+                    .get("grades")
+                    .and_then(Value::as_array)
+                    .ok_or("يرجى تمرير grades كقائمة من العناصر {\"course\", \"grade\"}.")?;
+                let mut selections = Vec::new();
+                for item in grades {
+                    let course_query = arg_str(item, "course")
+                        .ok_or("يرجى تحديد اسم المقرر أو رمزه في grades.")?;
+                    let course = find_course(&page.courses, &course_query)?;
+                    let grade = item
+                        .get("grade")
+                        .and_then(Value::as_f64)
+                        .ok_or("يرجى تمرير grade كرقم (مثل 4.0).")?;
+                    selections.push(GpaSelection {
+                        key: course.key.clone(),
+                        grade_value: grade,
+                    });
+                }
+                let sim = gpa_simulate(data.transcript.as_ref(), Some(page), &selections)
+                    .map_err(|e| e.to_string())?;
+                let mut value = serde_json::to_value(&sim).map_err(|e| e.to_string())?;
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("ok".into(), json!(true));
+                    obj.insert("currentCumulativeGpa".into(), json!(overview.cumulative_gpa));
+                    obj.insert(
+                        "gradeScale".into(),
+                        serde_json::to_value(&overview.grade_scale)
+                            .unwrap_or_else(|_| json!([])),
+                    );
+                    obj.insert(
+                        "note".into(),
+                        json!("تقدير تقريبي مبني على درجات افتراضية وليس نتيجة رسمية."),
+                    );
+                }
+                let summary = match sim.cumulative_gpa {
+                    Some(v) => format!("المعدل التراكمي المتوقع: {v}"),
+                    None => "لم يتم تحديد درجات للمحاكاة".to_string(),
+                };
+                Ok((summary, value))
+            }
             "sync_now" => {
                 let outcome = self.backend.sync_now().await;
                 let data = serde_json::to_value(&outcome).unwrap_or_else(|_| json!({}));
@@ -574,7 +763,7 @@ impl ToolEngine {
                 ))
             }
             other => Err(format!(
-                "أداة غير معروفة: {other}. الأدوات المتاحة: get_overview, get_timetable, get_exams, list_courses, get_attendance, get_lectures, get_coursework, get_transcript, get_plan, sync_now, navigate."
+                "أداة غير معروفة: {other}. الأدوات المتاحة: get_overview, get_timetable, get_exams, list_courses, get_attendance, get_lectures, get_coursework, get_transcript, get_plan, get_today_briefing, evaluate_absence, get_announcements, simulate_gpa, sync_now, navigate."
             )),
         }
     }

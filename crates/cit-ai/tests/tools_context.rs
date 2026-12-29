@@ -84,7 +84,7 @@ async fn tool_outputs_from_real_data() {
     let backend = Arc::new(RecordingBackend::new(cached_from_fixtures()));
     let engine = engine_for(backend.clone(), day(2026, 12, 28), true, false);
 
-    // Definitions: 11 tools without contact, 12 with contact.
+    // Definitions: 15 tools without contact, 16 with contact.
     let defs = engine.definitions();
     let names: Vec<&str> = defs
         .iter()
@@ -102,12 +102,16 @@ async fn tool_outputs_from_real_data() {
             "get_coursework",
             "get_transcript",
             "get_plan",
+            "get_today_briefing",
+            "evaluate_absence",
+            "get_announcements",
+            "simulate_gpa",
             "sync_now",
             "navigate"
         ]
     );
     let with_contact = engine_for(backend.clone(), day(2026, 12, 28), true, true);
-    assert_eq!(with_contact.definitions().len(), 12);
+    assert_eq!(with_contact.definitions().len(), 16);
 
     // get_overview
     let out = engine.execute("get_overview", &serde_json::json!({})).await;

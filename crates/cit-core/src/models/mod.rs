@@ -4,6 +4,7 @@
 //! the AI tools consume. Each model has a schema version tracked in the
 //! `snapshots` table so the storage layer can evolve safely.
 
+pub mod announcements;
 pub mod common;
 pub mod contact;
 pub mod courses;
@@ -13,6 +14,7 @@ pub mod plan;
 pub mod timetable;
 pub mod transcript;
 
+pub use announcements::*;
 pub use common::*;
 pub use contact::*;
 pub use courses::*;

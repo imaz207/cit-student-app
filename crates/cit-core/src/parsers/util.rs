@@ -1,3 +1,4 @@
+use chrono::NaiveDate;
 use scraper::{ElementRef, Selector};
 
 /// Build a static selector. Panics only on a programming error (bad literal).
@@ -46,6 +47,20 @@ pub fn has_class(el: &ElementRef<'_>, class: &str) -> bool {
     el.value()
         .attr("class")
         .is_some_and(|c| c.split_whitespace().any(|x| x == class))
+}
+
+/// Parse a `dd/mm/yyyy` date (the format used by the college website and the
+/// exam schedule). Accepts single-digit day/month and rejects invalid dates.
+pub fn parse_dmy(s: &str) -> Option<NaiveDate> {
+    let t = norm_text(s);
+    let mut parts = t.split('/');
+    let d: u32 = parts.next()?.trim().parse().ok()?;
+    let m: u32 = parts.next()?.trim().parse().ok()?;
+    let y: i32 = parts.next()?.trim().parse().ok()?;
+    if parts.next().is_some() || !(1900..=2200).contains(&y) {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(y, m, d)
 }
 
 /// Parse a standalone number; returns `None` for "—", "-", empty, etc.

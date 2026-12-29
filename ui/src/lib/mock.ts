@@ -2,14 +2,28 @@
 // Loaded only in dev mode when the URL contains ?mock=1. Never bundled in
 // production builds (see api.ts / AppStore.init).
 import type {
+  AbsenceLevel,
+  AbsenceReport,
+  AbsenceStat,
   AccountRecord,
   AiSettings,
+  Announcement,
+  AnnouncementCache,
   AssistantStateInfo,
   CachedData,
+  CalendarExportResult,
   ChatMessage,
   ConnectionCheck,
   Conversation,
+  CourseAbsence,
+  GpaOverview,
+  GpaSelection,
+  GpaSimulation,
   ProviderPreset,
+  RemindersSettings,
+  SecurityStatus,
+  StudySettings,
+  TodayBriefing,
 } from './types';
 import type { Screen } from './stores/app.svelte';
 
@@ -36,6 +50,7 @@ const SCREENS: Screen[] = [
   'plan',
   'contact',
   'result',
+  'announcements',
   'chat',
   'settings',
 ];
@@ -65,17 +80,277 @@ function err(code: string, message: string): never {
   throw { code, message };
 }
 
-export async function mockInvoke<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
+// ------------------------------------------------------- 1.2.0 mock state
+
+let mockThreshold = 25;
+let mockHasPin = mockRequested() && (params().get('pin') === '1' || params().get('lock') === '1');
+let mockLocked = mockRequested() && params().get('lock') === '1';
+let mockPin = '';
+let mockReminders: RemindersSettings = {
+  enabled: false,
+  lectures: true,
+  exams: true,
+  announcements: true,
+  changes: true,
+  autostart: false,
+};
+
+const MOCK_ANNOUNCEMENTS: Announcement[] = [
+  {
+    id: 101,
+    category: 'إعلانات الدراسة',
+    title: 'بدء الدراسة للفصل الدراسي ربيع 2026/27',
+    excerpt: 'تعلن الكلية عن بدء الدراسة للفصل الدراسي ربيع 2026/27 يوم الأحد الموافق 2027/02/14.',
+    body:
+      'تعلن الكلية عن بدء الدراسة للفصل الدراسي ربيع 2026/27 يوم الأحد الموافق 2027/02/14.\n\nيرجى من جميع الطلبة مراجعة جداول المحاضرات والتأكد من التسجيل في المقررات قبل بدء الدراسة.\n\nمع تمنياتنا للجميع بالتوفيق.',
+    dateText: '28/12/2026',
+    publishedAt: null,
+    url: 'https://cit.edu.ly/sitepages/announcement.php?id=101',
+    fetchedAt: 1798480000,
+  },
+  {
+    id: 100,
+    category: 'الامتحانات',
+    title: 'جدول الامتحانات النهائية للفصل الدراسي خريف 2027/26',
+    excerpt: 'نشرت الكلية جدول الامتحانات النهائية للفصل الدراسي خريف 2027/26، يرجى الاطلاع على الجدول.',
+    body:
+      'نشرت الكلية جدول الامتحانات النهائية للفصل الدراسي خريف 2027/26.\n\nيرجى من الطلبة الاطلاع على الجدول والتأكد من مواعيد امتحاناتهم من خلال بوابة الطالب.\n\nنتمنى للجميع النجاح.',
+    dateText: '21/12/2026',
+    publishedAt: null,
+    url: 'https://cit.edu.ly/sitepages/announcement.php?id=100',
+    fetchedAt: 1798480000,
+  },
+  {
+    id: 99,
+    category: 'التسجيل',
+    title: 'فتح باب التسجيل للفصل الدراسي ربيع 2026/27',
+    excerpt: 'يُفتح باب التسجيل إلكترونياً عبر بوابة الطالب اعتباراً من يوم الأحد القادم.',
+    body:
+      'يُفتح باب التسجيل للفصل الدراسي ربيع 2026/27 إلكترونياً عبر بوابة الطالب.\n\nيرجى الالتزام بالمواعيد المحددة لكل قسم.\n\nللاستفسار يرجى مراجعة مكتب شؤون الطلاب.',
+    dateText: '14/12/2026',
+    publishedAt: null,
+    url: 'https://cit.edu.ly/sitepages/announcement.php?id=99',
+    fetchedAt: 1798480000,
+  },
+];
+
+const ABSENCE_ORDER: Record<AbsenceLevel, number> = {
+  unknown: 0,
+  safe: 1,
+  near: 2,
+  deprived: 3,
+};
+
+function buildAbsence(threshold: number): AbsenceReport {
+  const page = MOCK_CACHED.courses;
+  const courses: CourseAbsence[] = (page?.courses ?? []).map((course) => {
+    const stats: AbsenceStat[] = course.attendanceStats.map((s) => {
+      const percent = s.percent;
+      let level: AbsenceLevel = 'unknown';
+      if (percent != null && Number.isFinite(percent)) {
+        if (percent > threshold + 1e-9) level = 'deprived';
+        else if (percent >= threshold * 0.8 - 1e-9) level = 'near';
+        else level = 'safe';
+      }
+      const allowedHours =
+        s.registeredHours != null ? Math.round(((threshold / 100) * s.registeredHours) * 100) / 100 : null;
+      const remainingHours =
+        allowedHours != null ? Math.max(0, Math.floor(allowedHours - (s.absent ?? 0))) : null;
+      return {
+        label: s.label,
+        percent,
+        threshold,
+        allowedHours,
+        absentHours: s.absent ?? null,
+        remainingHours,
+        level,
+      };
+    });
+    const level = stats.reduce<AbsenceLevel>(
+      (acc, s) => (ABSENCE_ORDER[s.level] > ABSENCE_ORDER[acc] ? s.level : acc),
+      'unknown',
+    );
+    const percents = stats.map((s) => s.percent).filter((p): p is number => p != null);
+    const worstPercent = percents.length > 0 ? Math.max(...percents) : null;
+    return {
+      key: course.key,
+      code: course.code,
+      name: course.name,
+      level,
+      worstPercent,
+      stats,
+    };
+  });
+  let deprivedCount = 0;
+  let nearCount = 0;
+  let evaluatedCount = 0;
+  for (const c of courses) {
+    if (c.stats.some((s) => s.level !== 'unknown')) evaluatedCount += 1;
+    if (c.level === 'deprived') deprivedCount += 1;
+    else if (c.level === 'near') nearCount += 1;
+  }
+  const m = MOCK_CACHED.dashboard?.metricsTyped;
+  return {
+    threshold,
+    courses,
+    deprivedCount,
+    nearCount,
+    evaluatedCount,
+    overallPercent: m?.absencePercent ?? null,
+    overallHours: m?.absenceHours ?? null,
+  };
+}
+
+function buildBriefing(): TodayBriefing {
+  const now = new Date();
+  const weekdays = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  const weekday = weekdays[now.getDay()] ?? '';
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+  const parseSlot = (slot: string): { start: number; end: number } | null => {
+    const m = /(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/.exec(slot);
+    if (!m) return null;
+    const toMin = (h: string, min: string) => {
+      let hh = Number(h);
+      if (hh < 7) hh += 12; // schedule times are 08:30..06:30 (PM after noon)
+      return hh * 60 + Number(min);
+    };
+    return { start: toMin(m[1], m[2]), end: toMin(m[3], m[4]) };
+  };
+  const hhmm = (mins: number) => {
+    const h24 = Math.floor(mins / 60) % 24;
+    const mm = mins % 60;
+    const suffix = h24 >= 12 ? 'PM' : 'AM';
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    return `${String(h12).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${suffix}`;
+  };
+
+  let nextLecture: TodayBriefing['nextLecture'] = null;
+  const tt = MOCK_CACHED.timetable;
+  if (tt) {
+    const day = tt.days.find((d) => d.day === weekday);
+    if (day) {
+      for (const cell of day.cells) {
+        const slot = parseSlot(tt.slots[cell.startSlot] ?? '');
+        if (!slot) continue;
+        const endSlot = parseSlot(tt.slots[cell.startSlot + cell.span - 1] ?? '') ?? slot;
+        if (endSlot.end <= nowMinutes) continue;
+        for (const entry of cell.entries) {
+          const ongoing = slot.start <= nowMinutes;
+          nextLecture = {
+            course: entry.course,
+            kind: entry.kind ?? null,
+            location: entry.details[1] ?? entry.groupRoom ?? null,
+            state: ongoing ? 'ongoing' : 'upcoming',
+            startTime: hhmm(slot.start),
+            endTime: hhmm(endSlot.end),
+            minutes: ongoing ? Math.max(0, endSlot.end - nowMinutes) : Math.max(0, slot.start - nowMinutes),
+          };
+          break;
+        }
+        if (nextLecture) break;
+      }
+    }
+  }
+
+  let nextExam: TodayBriefing['nextExam'] = null;
+  const exams = MOCK_CACHED.exams?.exams ?? [];
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  for (const ex of exams) {
+    const dateText = ex.date ?? '';
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dateText);
+    if (!m) continue;
+    const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).getTime();
+    const daysLeft = Math.round((d - todayStart) / 86_400_000);
+    if (daysLeft < 0) continue;
+    if (!nextExam || daysLeft < nextExam.daysLeft) {
+      nextExam = {
+        courseName: ex.courseName ?? '',
+        courseCode: ex.courseCode ?? '',
+        dateText,
+        dateIso: `${m[3]}-${m[2]}-${m[1]}`,
+        daysLeft,
+      };
+    }
+  }
+
+  const report = buildAbsence(mockThreshold);
+  const risky = report.courses
+    .filter((c) => c.level === 'deprived' || c.level === 'near')
+    .sort((a, b) => ABSENCE_ORDER[b.level] - ABSENCE_ORDER[a.level] || (b.worstPercent ?? 0) - (a.worstPercent ?? 0));
+  const top = risky[0];
+  const absence =
+    top && top.worstPercent != null
+      ? { course: top.name, percent: top.worstPercent, threshold: mockThreshold, level: top.level }
+      : null;
+
+  return { weekday, nextLecture, nextExam, absence };
+}
+
+function mockGpa(): GpaOverview {
+  const page = MOCK_CACHED.courses;
+  return {
+    trend: [
+      { term: 'خريف 2026/25', gpa: 7.75, units: 12 },
+      { term: 'ربيع 2026/25', gpa: 7.25, units: 12 },
+    ],
+    cumulativeGpa: 7.5,
+    cumulativePoints: 180,
+    cumulativeUnits: 24,
+    currentCourses: (page?.courses ?? []).map((c) => ({
+      key: c.key,
+      code: c.code,
+      name: c.name,
+      units: c.units ?? 0,
+    })),
+    gradeScale: [14, 12, 10, 8, 6, 4, 2, 0].map((v) => ({ value: v, label: String(v) })),
+  };
+}
+
+function mockSimulate(selections: GpaSelection[]): GpaSimulation {
+  const overview = mockGpa();
+  const unitsOf = new Map(overview.currentCourses.map((c) => [c.key, c.units]));
+  let termUnits = 0;
+  let termPoints = 0;
+  for (const sel of selections) {
+    if (!Number.isFinite(sel.gradeValue) || sel.gradeValue < 0 || sel.gradeValue > 100) {
+      err('invalid', 'قيمة التقدير المتوقع غير صالحة.');
+    }
+    const units = unitsOf.get(sel.key);
+    if (units == null) continue;
+    termUnits += units;
+    termPoints += sel.gradeValue * units;
+  }
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  const projectedUnits = overview.cumulativeUnits + termUnits;
+  const projectedPoints = overview.cumulativePoints + termPoints;
+  return {
+    termGpa: termUnits > 0 ? r2(termPoints / termUnits) : null,
+    cumulativeGpa: projectedUnits > 0 ? r2(projectedPoints / projectedUnits) : null,
+    termUnits,
+    termPoints,
+    projectedUnits,
+    projectedPoints,
+  };
+}
+
+function mockSecurity(): SecurityStatus {
+  return { hasPin: mockHasPin, locked: mockLocked };
+}
+
+function mockLoginValue(): { accountId: string | null; cached: CachedData | null; locked: boolean } {
   const cfg = mockBootConfig();
+  if (mockLocked) return { accountId: null, cached: null, locked: true };
+  if (cfg.login) return { accountId: null, cached: null, locked: false };
+  return { accountId: MOCK_ACCOUNTS[0].accountId, cached: MOCK_CACHED, locked: false };
+}
+
+export async function mockInvoke<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   const result = <U,>(value: U): T => value as unknown as T;
 
   switch (cmd) {
     case 'bootstrap':
-      return result(
-        cfg.login
-          ? { accountId: null, cached: null }
-          : { accountId: MOCK_ACCOUNTS[0].accountId, cached: MOCK_CACHED },
-      );
+      return result(mockLoginValue());
     case 'get_cached':
       return result(MOCK_CACHED);
     case 'list_accounts':
@@ -148,10 +423,119 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown>):
       const showUpdate = params().get('update') === '1';
       return result({
         available: showUpdate,
-        currentVersion: '1.1.0',
-        latestVersion: showUpdate ? 'v1.2.0' : 'v1.1.0',
+        currentVersion: '1.2.0',
+        latestVersion: showUpdate ? 'v1.3.0' : 'v1.2.0',
         url: 'https://github.com/imaz207/cit-student-app/releases/latest',
       });
+    }
+    case 'open_feedback':
+      return result(null);
+
+    // --------------------------------------------------------- announcements
+    case 'announcements_cached':
+      return result<AnnouncementCache>({
+        items: MOCK_ANNOUNCEMENTS,
+        lastCheckedAt: 1798480000,
+      });
+    case 'announcements_sync':
+      return result({
+        items: MOCK_ANNOUNCEMENTS,
+        newIds: [101],
+        checkedAt: Math.floor(Date.now() / 1000),
+      });
+    case 'announcements_open':
+      return result(null);
+
+    // ------------------------------------------------------------------ study
+    case 'study_settings_get':
+      return result<StudySettings>({ absenceThreshold: mockThreshold });
+    case 'study_settings_set': {
+      const s = args.settings as StudySettings;
+      const v = Number(s?.absenceThreshold);
+      if (!Number.isFinite(v) || v <= 0 || v > 100) {
+        return result(err('invalid', 'حد الحرمان يجب أن يكون بين 0 و100.'));
+      }
+      mockThreshold = Math.round(v * 100) / 100;
+      return result<StudySettings>({ absenceThreshold: mockThreshold });
+    }
+    case 'absence_report':
+      return result(buildAbsence(mockThreshold));
+    case 'today_briefing':
+      return result(buildBriefing());
+    case 'gpa_overview':
+      return result(mockGpa());
+    case 'gpa_simulate':
+      return result(mockSimulate((args.selections as GpaSelection[]) ?? []));
+    case 'calendar_export': {
+      const kind = (args.kind as string) === 'exams' ? 'exams' : 'timetable';
+      const events =
+        kind === 'exams'
+          ? (MOCK_CACHED.exams?.exams?.length ?? 0)
+          : (MOCK_CACHED.timetable?.days ?? []).reduce(
+              (n, d) => n + d.cells.reduce((m, c) => m + c.entries.length, 0),
+              0,
+            );
+      const fileName =
+        kind === 'exams'
+          ? 'جدول الامتحانات - خريف 2027-26.ics'
+          : 'جدول المحاضرات - خريف 2027-26.ics';
+      return result<CalendarExportResult>({
+        kind,
+        path: 'C:\\Users\\Aziz\\Documents\\CIT Student\\' + fileName,
+        fileName,
+        events,
+      });
+    }
+
+    // -------------------------------------------------------------- reminders
+    case 'reminders_settings_get':
+      return result(mockReminders);
+    case 'reminders_settings_set': {
+      const next = { ...mockReminders, ...(args.settings as RemindersSettings) };
+      if (!next.enabled) next.autostart = false;
+      mockReminders = next;
+      return result(mockReminders);
+    }
+    case 'reminder_test':
+      return result(null);
+
+    // --------------------------------------------------------------- security
+    case 'security_status':
+      return result(mockSecurity());
+    case 'security_set_pin': {
+      const pin = String(args.pin ?? '');
+      const current = args.currentPin == null ? null : String(args.currentPin);
+      if (!/^\d{4,8}$/.test(pin)) {
+        return result(err('invalid_pin', 'رمز PIN يجب أن يتكوّن من 4 إلى 8 أرقام.'));
+      }
+      if (mockHasPin && current !== mockPin && mockPin !== '') {
+        return result(err('wrong_pin', 'الرمز الحالي غير صحيح.'));
+      }
+      mockPin = pin;
+      mockHasPin = true;
+      return result(mockSecurity());
+    }
+    case 'security_clear_pin': {
+      const pin = String(args.pin ?? '');
+      if (mockHasPin && pin !== mockPin && mockPin !== '') {
+        return result(err('wrong_pin', 'رمز PIN غير صحيح.'));
+      }
+      mockHasPin = false;
+      mockPin = '';
+      mockLocked = false;
+      return result(mockSecurity());
+    }
+    case 'security_verify_pin': {
+      const pin = String(args.pin ?? '');
+      if (!/^\d{4,8}$/.test(pin) || (mockPin !== '' && pin !== mockPin)) {
+        return result(err('wrong_pin', 'رمز PIN غير صحيح.'));
+      }
+      mockLocked = false;
+      return result(mockSecurity());
+    }
+    case 'security_lock': {
+      if (mockHasPin) mockLocked = true;
+      return result(mockSecurity());
     }
     default:
       return result(err('mock', `أمر غير معروف في وضع المعاينة: ${cmd}`));

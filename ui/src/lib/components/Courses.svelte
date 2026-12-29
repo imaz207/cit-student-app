@@ -2,13 +2,21 @@
   import { untrack } from 'svelte';
   import { app } from '../stores/app.svelte';
   import {
+    ABSENCE_LEVEL_LABELS,
     ATTENDANCE_LABELS,
     clampPercent,
     fmtNum,
     fmtText,
     normalizeAr,
   } from '../format';
-  import type { AttendanceStat, Course, CourseworkTotal } from '../types';
+  import type {
+    AbsenceLevel,
+    AbsenceStat,
+    AttendanceStat,
+    Course,
+    CourseAbsence,
+    CourseworkTotal,
+  } from '../types';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
 
@@ -17,6 +25,13 @@
 
   const data = $derived(app.cached?.courses ?? null);
   const courses = $derived(data?.courses ?? []);
+  const report = $derived(app.absence);
+  const threshold = $derived(report?.threshold ?? app.study.absenceThreshold);
+  const absenceByKey = $derived.by(() => {
+    const map = new Map<string, CourseAbsence>();
+    for (const c of report?.courses ?? []) map.set(c.key, c);
+    return map;
+  });
 
   let selectedKey = $state<string | null>(null);
   let tab = $state<Tab>('lectures');
@@ -25,6 +40,9 @@
 
   const selected = $derived<Course | null>(
     courses.find((c) => c.key === selectedKey) ?? courses[0] ?? null,
+  );
+  const selectedAbsence = $derived<CourseAbsence | null>(
+    selected ? (absenceByKey.get(selected.key) ?? null) : null,
   );
 
   const filtered = $derived.by(() => {
@@ -69,11 +87,38 @@
     else if (focus.tab === 'grades') tab = 'grades';
   });
 
+  /** Mirrors the backend rule: strictly greater than the threshold is deprivation. */
   function toneOf(percent: number | null | undefined): Tone {
     if (percent === null || percent === undefined || Number.isNaN(percent)) return 'none';
-    if (percent >= 25) return 'danger';
-    if (percent >= 15) return 'warn';
+    const limit = threshold;
+    if (percent > limit + 1e-9) return 'danger';
+    if (percent >= limit * 0.8 - 1e-9) return 'warn';
     return 'ok';
+  }
+
+  function toneOfLevel(level: AbsenceLevel | null | undefined): Tone {
+    if (level === 'deprived') return 'danger';
+    if (level === 'near') return 'warn';
+    if (level === 'safe') return 'ok';
+    return 'none';
+  }
+
+  function statFor(
+    ca: CourseAbsence | null | undefined,
+    stat: AttendanceStat,
+    index: number,
+  ): AbsenceStat | null {
+    if (!ca) return null;
+    return ca.stats.find((s) => s.label === stat.label) ?? ca.stats[index] ?? null;
+  }
+
+  function attTone(
+    stat: AttendanceStat,
+    ca: CourseAbsence | null | undefined,
+    index: number,
+  ): Tone {
+    const info = statFor(ca, stat, index);
+    return info ? toneOfLevel(info.level) : toneOf(stat.percent);
   }
 
   function toneColor(tone: Tone): string {
@@ -102,9 +147,6 @@
     return num === null || num === undefined ? '—' : fmtNum(num);
   }
 
-  function attTone(st: AttendanceStat): Tone {
-    return toneOf(st.percent);
-  }
 </script>
 
 <div class="page">
@@ -137,6 +179,22 @@
       {#each data.summary as m, i (m.label + i)}
         <span class="chip">{m.label}: <strong class="num">{fmtText(m.value)}</strong></span>
       {/each}
+      <span class="chip chip-warn" title="الحرمان يُحسب لكل مقرر على حدة، ولكل من النظري والعملي، عندما تتجاوز النسبة الحد">
+        <Icon name="percent" size={13} /> حد الحرمان: <strong class="num">{fmtNum(threshold)}%</strong>
+      </span>
+      {#if report && report.deprivedCount > 0}
+        <button
+          type="button"
+          class="chip chip-danger chip-btn"
+          onclick={() => {
+            const first = report.courses.find((c) => c.level === 'deprived');
+            if (first) selectedKey = first.key;
+            tab = 'attendance';
+          }}
+        >
+          <Icon name="alert" size={13} /> {report.deprivedCount} مقرر متجاوز الحد
+        </button>
+      {/if}
     </div>
 
     <div class="courses-layout">
@@ -175,9 +233,10 @@
                 {/if}
               </span>
               {#if c.attendanceStats.length > 0}
+                {let ca = $derived(absenceByKey.get(c.key) ?? null)}
                 <span class="ci-att">
                   {#each c.attendanceStats as st, si (si)}
-                    {let tone = $derived(attTone(st))}
+                    {let tone = $derived(attTone(st, ca, si))}
                     <span
                       class={{ 'att-mini': true, 'is-danger': tone === 'danger', 'is-warn': tone === 'warn' }}
                     >
@@ -310,12 +369,29 @@
                 <EmptyState compact icon="percent" title="لا توجد إحصاءات حضور" message="لم تُرصد بيانات الحضور والغياب لهذا المقرر بعد." />
               </div>
             {:else}
+              <div class="att-rule small muted">
+                <Icon name="info" size={15} />
+                <span>
+                  الحرمان عندما تتجاوز نسبة الغياب <strong>{fmtNum(threshold)}%</strong> لكل مقرر على
+                  حدة؛ التساوي مع الحد ليس حرماناً. النظري والعملي يُقيَّمان كلٌّ على حدة.
+                </span>
+              </div>
               <div class="att-grid">
                 {#each selected.attendanceStats as st, i (i)}
-                  {let tone = $derived(attTone(st))}
+                  {let info = $derived(statFor(selectedAbsence, st, i))}
+                  {let tone = $derived(info ? toneOfLevel(info.level) : toneOf(st.percent))}
                   <div class="card card-soft att-card">
                     <div class="att-head">
-                      <div class="att-title">{fmtText(st.label)}</div>
+                      <div class="att-title-row">
+                        <div class="att-title">{fmtText(st.label)}</div>
+                        {#if info && info.level !== 'unknown'}
+                          <span
+                            class={{ 'att-level': true, 'is-danger': info.level === 'deprived', 'is-warn': info.level === 'near', 'is-ok': info.level === 'safe' }}
+                          >
+                            {ABSENCE_LEVEL_LABELS[info.level] ?? info.level}
+                          </span>
+                        {/if}
+                      </div>
                       <span class="att-val num" style="color: {toneColor(tone)}">
                         {fmtText(st.percentText)}
                       </span>
@@ -338,6 +414,19 @@
                       {/if}
                       {#if st.unrecorded != null}
                         <span><b class="num">{st.unrecorded}</b> غير مرصودة</span>
+                      {/if}
+                      {#if info?.allowedHours != null}
+                        <span title="الساعات المسموح غيابها عند الحد الحالي">
+                          المسموح: <b class="num">{fmtNum(info.allowedHours, 1)}</b> ساعة
+                        </span>
+                      {/if}
+                      {#if info?.remainingHours != null}
+                        <span
+                          class={info.remainingHours > 0 ? 'ok' : 'bad'}
+                          title="الساعات الكاملة المتبقية قبل الوصول إلى حد الحرمان"
+                        >
+                          المتبقي قبل الحد: <b class="num">{fmtNum(info.remainingHours)}</b> ساعة
+                        </span>
                       {/if}
                     </div>
                     {#if st.details.length > 0}
@@ -660,15 +749,60 @@
     gap: 12px;
     padding: 18px;
   }
+  .chip-btn {
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .chip-btn:hover {
+    filter: brightness(0.97);
+  }
+  .att-rule {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    line-height: 1.75;
+    padding: 0 2px 2px;
+  }
+  .att-rule :global(.icon) {
+    flex: none;
+    margin-top: 3px;
+    color: var(--accent);
+  }
   .att-head {
     display: flex;
-    align-items: baseline;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 10px;
+  }
+  .att-title-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
   }
   .att-title {
     font-size: 14.5px;
     font-weight: 700;
+  }
+  .att-level {
+    align-self: flex-start;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1.8;
+  }
+  .att-level.is-danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .att-level.is-warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .att-level.is-ok {
+    background: var(--success-soft);
+    color: var(--success);
   }
   .att-val {
     font-size: 24px;

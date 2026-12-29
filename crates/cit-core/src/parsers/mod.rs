@@ -4,6 +4,7 @@
 //! models. Each page is isolated in its own module so a portal redesign only
 //! requires updating one parser and its fixture-based tests.
 
+pub mod announcements;
 pub mod contact;
 pub mod courses;
 pub mod dashboard;
@@ -13,6 +14,10 @@ pub mod timetable;
 pub mod transcript;
 pub mod util;
 
+pub use announcements::{
+    announcement_id_from_href, announcement_url, parse_announcement_detail,
+    parse_announcements_index,
+};
 pub use contact::parse_contact;
 pub use courses::parse_courses;
 pub use dashboard::parse_dashboard;

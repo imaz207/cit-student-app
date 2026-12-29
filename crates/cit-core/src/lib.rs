@@ -4,13 +4,17 @@
 //! authenticated session, HTML parsing, local SQLite storage and syncing.
 //! It is unit-tested through HTML fixtures and can be driven from a CLI.
 
+pub mod announcements;
 pub mod client;
 pub mod error;
+pub mod ics;
 pub mod models;
 pub mod parsers;
 pub mod secrets;
 pub mod service;
+pub mod site;
 pub mod store;
+pub mod study;
 pub mod sync;
 
 pub use client::{CitClient, ResultProbe};

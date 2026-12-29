@@ -126,6 +126,12 @@ pub async fn export_pdf_inner(
     section: String,
     theme: Option<String>,
 ) -> Result<PdfResult, AppError> {
+    if state.is_locked() {
+        return Err(AppError::new(
+            "locked",
+            "التطبيق مقفل. أدخل رمز القفل للمتابعة.",
+        ));
+    }
     if !PRINTABLE_SECTIONS.contains(&section.as_str()) {
         return Err(AppError::new(
             "invalid_input",

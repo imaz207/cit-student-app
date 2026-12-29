@@ -2,6 +2,7 @@
   import { app } from '../stores/app.svelte';
   import { fmtNum, fmtText, normalizeAr } from '../format';
   import EmptyState from './EmptyState.svelte';
+  import GpaTools from './GpaTools.svelte';
   import Icon from './Icon.svelte';
 
   const data = $derived(app.cached?.transcript ?? null);
@@ -123,6 +124,8 @@
         {/each}
       </div>
     {/if}
+
+    <GpaTools />
 
     {#if data.terms.length === 0}
       <div class="card">

@@ -232,7 +232,7 @@ async fn tool_call_round_trip_streams_and_persists() {
     let first = request_json(&requests[0]);
     assert_eq!(first["model"], "test-model");
     assert_eq!(first["stream"], true);
-    assert_eq!(first["tools"].as_array().unwrap().len(), 11);
+    assert_eq!(first["tools"].as_array().unwrap().len(), 15);
     assert_eq!(first["messages"][0]["role"], "system");
     assert_eq!(first["messages"][1]["role"], "user");
     assert_eq!(first["messages"][1]["content"], "متى أقرب امتحان؟");

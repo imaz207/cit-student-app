@@ -110,7 +110,7 @@
     }
     actionError = null;
     stick = true;
-    await assistant.send(content);
+    await assistant.send(content, app.screenContext());
     textarea?.focus();
   }
 

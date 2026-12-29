@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
-use crate::models::Section;
+use crate::models::{Announcement, Section};
 
 const SCHEMA: &str = r#"
 PRAGMA journal_mode = WAL;
@@ -62,6 +62,21 @@ CREATE TABLE IF NOT EXISTS settings (
     key        TEXT PRIMARY KEY,
     value_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS announcements (
+    id           INTEGER PRIMARY KEY,
+    category     TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    excerpt      TEXT NOT NULL,
+    body         TEXT,
+    date_text    TEXT NOT NULL DEFAULT '',
+    published_at TEXT,
+    url          TEXT NOT NULL,
+    fetched_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_announcements_fetched
+    ON announcements(fetched_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS chat_conversations (
     id         TEXT PRIMARY KEY,
@@ -534,6 +549,98 @@ impl Store {
     pub fn set_setting_json<T: Serialize>(&self, key: &str, value: &T) -> Result<(), CoreError> {
         let json = serde_json::to_string(value).map_err(|e| CoreError::Other(e.to_string()))?;
         self.set_setting(key, &json)
+    }
+
+    // ---------------------------------------------------- announcements
+
+    /// Insert or update public announcements. A missing body never overwrites
+    /// a previously fetched full body.
+    pub fn upsert_announcements(&self, items: &[Announcement]) -> Result<(), CoreError> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                r#"INSERT INTO announcements(id, category, title, excerpt, body, date_text, published_at, url, fetched_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                   ON CONFLICT(id) DO UPDATE SET
+                       category = excluded.category,
+                       title = excluded.title,
+                       excerpt = excluded.excerpt,
+                       body = COALESCE(excluded.body, announcements.body),
+                       date_text = CASE WHEN excluded.date_text <> '' THEN excluded.date_text ELSE announcements.date_text END,
+                       published_at = COALESCE(excluded.published_at, announcements.published_at),
+                       url = excluded.url,
+                       fetched_at = excluded.fetched_at"#,
+            )?;
+            for a in items {
+                stmt.execute(params![
+                    a.id,
+                    a.category,
+                    a.title,
+                    a.excerpt,
+                    a.body,
+                    a.date_text,
+                    a.published_at,
+                    a.url,
+                    a.fetched_at
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// All cached announcements, newest first (bounded to 60 rows).
+    pub fn list_announcements(&self) -> Result<Vec<Announcement>, CoreError> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT id, category, title, excerpt, body, date_text, published_at, url, fetched_at
+             FROM announcements ORDER BY id DESC LIMIT 60",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(Announcement {
+                id: row.get(0)?,
+                category: row.get(1)?,
+                title: row.get(2)?,
+                excerpt: row.get(3)?,
+                body: row.get(4)?,
+                date_text: row.get(5)?,
+                published_at: row.get(6)?,
+                url: row.get(7)?,
+                fetched_at: row.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// `(id, body)` pairs already stored, used to avoid refetching detail pages.
+    pub fn announcement_bodies(&self) -> Result<Vec<(i64, Option<String>)>, CoreError> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT id, body FROM announcements")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Keep only the newest `keep` announcements.
+    pub fn prune_announcements(&self, keep: usize) -> Result<(), CoreError> {
+        self.db().execute(
+            "DELETE FROM announcements WHERE id NOT IN (SELECT id FROM announcements ORDER BY id DESC LIMIT ?1)",
+            params![keep as i64],
+        )?;
+        Ok(())
     }
 
     // ------------------------------------------------------- chat storage

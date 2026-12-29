@@ -13,6 +13,7 @@ use crate::error::AppError;
 pub const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/imaz207/cit-student-app/releases/latest";
 pub const LATEST_RELEASE_URL: &str = "https://github.com/imaz207/cit-student-app/releases/latest";
+pub const FEEDBACK_URL: &str = "https://github.com/imaz207/cit-student-app/issues/new";
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_BODY_BYTES: usize = 256 * 1024;
@@ -153,6 +154,27 @@ pub fn open_latest_release() -> Result<(), AppError> {
             .spawn()
             .map(|_| ())
             .map_err(|_| AppError::new("open_failed", "تعذّر فتح صفحة التنزيل في المتصفح."))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err(AppError::new(
+            "unsupported",
+            "فتح المتصفح غير مدعوم على هذا النظام.",
+        ))
+    }
+}
+
+/// Open the public issue tracker so the user can send feedback.
+/// The URL is a compile-time constant, never taken from the frontend.
+#[tauri::command]
+pub fn open_feedback() -> Result<(), AppError> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", FEEDBACK_URL])
+            .spawn()
+            .map(|_| ())
+            .map_err(|_| AppError::new("open_failed", "تعذّر فتح صفحة الملاحظات في المتصفح."))
     }
     #[cfg(not(target_os = "windows"))]
     {

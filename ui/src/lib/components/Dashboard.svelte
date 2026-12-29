@@ -1,9 +1,24 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { app } from '../stores/app.svelte';
-  import { fmtNum, fmtText, formatPanelLines, initials } from '../format';
+  import {
+    ABSENCE_LEVEL_LABELS,
+    fmtNum,
+    fmtText,
+    formatAnnouncementDate,
+    formatPanelLines,
+    initials,
+  } from '../format';
   import type { Dashboard as DashboardModel, DashboardMetrics, Metric } from '../types';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
+  import TodayStrip from './TodayStrip.svelte';
+
+  onMount(() => {
+    if (app.announcements.length === 0 && !app.announcementsSyncing) {
+      void app.syncAnnouncements(false);
+    }
+  });
 
   const data = $derived<DashboardModel | null>(app.cached?.dashboard ?? null);
   const profile = $derived(data?.profile ?? null);
@@ -29,12 +44,46 @@
   }
 
   const absence = $derived.by(() => {
+    const r = app.absence;
     const t = data?.metricsTyped;
-    if (!t || t.absencePercent == null) return null;
-    const p = t.absencePercent;
-    const level = p >= 25 ? 'danger' : p >= 15 ? 'warn' : 'success';
-    return { percent: p, hours: t.absenceHours, level };
+    const percent = r?.overallPercent ?? t?.absencePercent ?? null;
+    const hours = r?.overallHours ?? t?.absenceHours ?? null;
+    if (percent == null && !r) return null;
+    const threshold = r?.threshold ?? app.study.absenceThreshold;
+    let level: 'danger' | 'warn' | 'success';
+    if (r) {
+      if (r.deprivedCount > 0) level = 'danger';
+      else if (r.nearCount > 0) level = 'warn';
+      else level = 'success';
+    } else if (percent != null) {
+      if (percent > threshold) level = 'danger';
+      else if (percent >= threshold * 0.8) level = 'warn';
+      else level = 'success';
+    } else {
+      level = 'success';
+    }
+    const risky = (r?.courses ?? [])
+      .filter((c) => c.level === 'deprived' || c.level === 'near')
+      .sort((a, b) => (b.worstPercent ?? 0) - (a.worstPercent ?? 0))
+      .slice(0, 3);
+    return {
+      percent,
+      hours,
+      level,
+      threshold,
+      deprived: r?.deprivedCount ?? 0,
+      near: r?.nearCount ?? 0,
+      evaluated: r?.evaluatedCount ?? 0,
+      risky,
+    };
   });
+
+  const latestAnnouncements = $derived(app.announcements.slice(0, 2));
+
+  function openCourse(key: string): void {
+    app.courseFocus = { key, tab: null, nonce: Date.now() };
+    app.go('courses');
+  }
 
   const metrics = $derived.by(() => {
     const d = data;
@@ -123,6 +172,8 @@
       </div>
     </section>
 
+    <TodayStrip />
+
     {#if metrics.length > 0 || absence}
       <div class="dash-top">
         {#if metrics.length > 0}
@@ -144,40 +195,134 @@
 
         {#if absence}
           <div class="absence-card card">
-            <div class="sec-label">مؤشر الغياب</div>
+            <div class="sec-label">مؤشر الغياب والحرمان</div>
             <div class="absence-head">
               <div class="absence-value" style="color: var(--{absence.level})">
-                {fmtNum(absence.percent)}%
+                {#if absence.percent != null}{fmtNum(absence.percent)}%{:else}—{/if}
               </div>
               <div class="absence-meta">
                 {#if absence.hours != null}
                   <div class="strong">{fmtNum(absence.hours)} ساعة غياب</div>
                 {/if}
-                <div class="small muted">نسبة الغياب من إجمالي المحاضرات المسجلة</div>
+                <div class="small muted">
+                  حد الحرمان: <span class="num">{fmtNum(absence.threshold)}%</span> لكل مقرر على حدة
+                </div>
               </div>
             </div>
             <div class="progress">
               <div
                 class="progress-bar is-{absence.level}"
-                style="width: {Math.min(100, Math.max(0, absence.percent))}%"
+                style="width: {Math.min(100, Math.max(0, absence.percent ?? 0))}%"
               ></div>
             </div>
             <div class="absence-hint small muted">
-              {#if absence.percent >= 25}
+              {#if absence.deprived > 0}
                 <Icon name="alert" size={15} />
-                النسبة مرتفعة — راجع شؤون الطلاب قبل تجاوز الحد المسموح.
-              {:else if absence.percent >= 15}
+                <span>
+                  <strong class="abs-strong is-danger">{absence.deprived}</strong> مقرر متجاوز حد الحرمان — راجع شؤون الطلاب.
+                </span>
+              {:else if absence.near > 0}
                 <Icon name="info" size={15} />
-                انتبه لنسبة الغياب حتى لا تتجاوز الحد المسموح.
-              {:else}
+                <span>
+                  <strong class="abs-strong is-warn">{absence.near}</strong> مقرر قريب من الحد — انتبه لغيابك.
+                </span>
+              {:else if absence.evaluated > 0}
                 <Icon name="check" size={15} />
-                نسبة الغياب ضمن الحدود الآمنة.
+                <span>لا يوجد مقرر متجاوزاً حد الحرمان.</span>
+              {:else}
+                <Icon name="info" size={15} />
+                <span>لا تتوفر إحصاءات غياب مقررة بعد.</span>
               {/if}
+            </div>
+            {#if absence.risky.length > 0}
+              <div class="abs-risky">
+                {#each absence.risky as c (c.key)}
+                  <button
+                    type="button"
+                    class="abs-risky-row"
+                    onclick={() => openCourse(c.key)}
+                    title="عرض تفاصيل المقرر"
+                  >
+                    <span class="abs-risky-name">{c.name}</span>
+                    <span class="abs-risky-val num">{fmtNum(c.worstPercent)}%</span>
+                    <span
+                      class={{
+                        'abs-risky-tag': true,
+                        'is-danger': c.level === 'deprived',
+                        'is-warn': c.level === 'near',
+                      }}
+                    >
+                      {ABSENCE_LEVEL_LABELS[c.level] ?? c.level}
+                    </span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+            <div class="absence-note tiny faint">
+              النسبة العامة للغياب للمعلومة فقط؛ تقييم الحرمان يُحسب لكل مقرر ولكل نظري/عملي على حدة.
             </div>
           </div>
         {/if}
       </div>
     {/if}
+
+    <section class="card ann-dash" aria-label="إعلانات الكلية">
+      <div class="card-head">
+        <div class="card-title"><Icon name="megaphone" size={18} /> إعلانات الكلية</div>
+        <div class="ann-dash-actions">
+          {#if app.announcementsSyncing}
+            <span class="spinner spinner-sm"></span>
+          {/if}
+          <button type="button" class="btn btn-ghost btn-sm ann-all" onclick={() => app.go('announcements')}>
+            كل الإعلانات <Icon name="arrow-right" size={15} />
+          </button>
+        </div>
+      </div>
+      {#if latestAnnouncements.length === 0}
+        <div class="ann-dash-empty small muted">
+          <Icon name="megaphone" size={16} />
+          <span>
+            {app.announcementsSyncing
+              ? 'جارٍ جلب الإعلانات من موقع الكلية…'
+              : 'لا توجد إعلانات محمّلة بعد. تُجلب الإعلانات من الموقع الرسمي للكلية.'}
+          </span>
+          {#if !app.announcementsSyncing}
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              onclick={() => app.syncAnnouncements(true)}
+            >
+              تحديث
+            </button>
+          {/if}
+        </div>
+      {:else}
+        <div class="ann-dash-list">
+          {#each latestAnnouncements as a (a.id)}
+            <button type="button" class="ann-dash-item" onclick={() => app.focusAnnouncement(a.id)}>
+              <span class="ann-dash-main">
+                <span class="ann-dash-meta">
+                  {#if a.category.trim()}
+                    <span class="chip chip-accent ann-dash-cat">{a.category}</span>
+                  {/if}
+                  {#if formatAnnouncementDate(a.dateText, a.publishedAt)}
+                    <span class="ann-dash-date">
+                      <Icon name="calendar" size={12} />
+                      {formatAnnouncementDate(a.dateText, a.publishedAt)}
+                    </span>
+                  {/if}
+                </span>
+                <span class="ann-dash-title">{fmtText(a.title)}</span>
+                {#if a.excerpt.trim()}
+                  <span class="ann-dash-excerpt">{a.excerpt}</span>
+                {/if}
+              </span>
+              <span class="ann-dash-arrow"><Icon name="chevron-left" size={18} /></span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </section>
 
     <div class="dash-cols">
       {#if (data.personal?.length ?? 0) > 0 || profile.email || profile.phone}
@@ -399,6 +544,172 @@
   }
   .absence-hint :global(.icon) {
     flex: none;
+  }
+  .abs-strong {
+    font-weight: 800;
+  }
+  .abs-strong.is-danger {
+    color: var(--danger);
+  }
+  .abs-strong.is-warn {
+    color: var(--warn);
+  }
+  .abs-risky {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-top: 2px;
+  }
+  .abs-risky-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    color: var(--text);
+    font-family: inherit;
+    text-align: start;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease;
+  }
+  .abs-risky-row:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
+  }
+  .abs-risky-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .abs-risky-val {
+    flex: none;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .abs-risky-tag {
+    flex: none;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.8;
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .abs-risky-tag.is-danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .absence-note {
+    line-height: 1.65;
+  }
+
+  .ann-dash {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .ann-dash-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ann-all {
+    gap: 5px;
+    color: var(--accent);
+  }
+  .ann-dash-empty {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    line-height: 1.7;
+  }
+  .ann-dash-empty :global(.icon) {
+    color: var(--accent);
+  }
+  .ann-dash-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 10px;
+  }
+  .ann-dash-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 13px;
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    color: var(--text);
+    font-family: inherit;
+    text-align: start;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease;
+  }
+  .ann-dash-item:hover {
+    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    background: var(--bg-hover);
+  }
+  .ann-dash-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .ann-dash-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .ann-dash-cat {
+    font-size: 10.5px;
+  }
+  .ann-dash-date {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .ann-dash-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    line-height: 1.6;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .ann-dash-excerpt {
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--text-muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  .ann-dash-arrow {
+    flex: none;
+    display: inline-flex;
+    color: var(--text-faint);
+  }
+  .ann-dash-item:hover .ann-dash-arrow {
+    color: var(--accent);
   }
 
   .dash-cols {

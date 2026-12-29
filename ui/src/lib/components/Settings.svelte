@@ -8,6 +8,7 @@
     STATUS_LABELS,
     fmtText,
     formatDateTime,
+    fmtNum,
     initials,
     modelDisplayName,
     normalizeAr,
@@ -16,6 +17,7 @@
     SECTION_KEYS,
     type AiSettings,
     type ProviderPreset,
+    type RemindersSettings,
     type ToolMode,
   } from '../types';
   import Icon from './Icon.svelte';
@@ -158,6 +160,8 @@
         loaded = true;
       }
     })();
+    void loadReminders();
+    void app.loadSecurity();
   });
 
   // Check whether a key is stored whenever the selected provider changes.
@@ -414,6 +418,191 @@
       accountBusy = false;
     }
   }
+
+  // -------------------------------------------------------- study / absence
+
+  let thresholdInput = $state('');
+  let thresholdSynced = -1;
+  let thresholdSaving = $state(false);
+  let thresholdNote = $state<Note | null>(null);
+
+  $effect(() => {
+    const current = app.study.absenceThreshold;
+    if (current !== thresholdSynced) {
+      thresholdSynced = current;
+      thresholdInput = String(current);
+    }
+  });
+
+  const parsedThreshold = $derived(Number(String(thresholdInput).replace(',', '.')));
+  const thresholdValid = $derived(
+    Number.isFinite(parsedThreshold) && parsedThreshold > 0 && parsedThreshold <= 100,
+  );
+  const thresholdDirty = $derived(
+    thresholdValid && Math.abs(parsedThreshold - app.study.absenceThreshold) > 1e-9,
+  );
+
+  async function saveThreshold(): Promise<void> {
+    if (thresholdSaving || !thresholdValid) return;
+    thresholdSaving = true;
+    thresholdNote = null;
+    try {
+      await app.setAbsenceThreshold(parsedThreshold);
+      thresholdNote = { ok: true, text: 'تم حفظ حد الحرمان وإعادة تقييم المقررات.' };
+      app.toast('success', 'تم حفظ حد الحرمان.');
+    } catch (e) {
+      thresholdNote = { ok: false, text: toApiError(e).message };
+    } finally {
+      thresholdSaving = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- reminders
+
+  let reminders = $state<RemindersSettings>({
+    enabled: false,
+    lectures: true,
+    exams: true,
+    announcements: true,
+    changes: true,
+    autostart: false,
+  });
+  let remindersLoaded = $state(false);
+  let remindersSaving = $state(false);
+  let remindersError = $state<string | null>(null);
+  let reminderTesting = $state(false);
+
+  async function loadReminders(): Promise<void> {
+    try {
+      reminders = await api.remindersSettingsGet();
+      remindersLoaded = true;
+      remindersError = null;
+    } catch (e) {
+      remindersError = toApiError(e).message;
+    }
+  }
+
+  async function updateReminders(patch: Partial<RemindersSettings>): Promise<void> {
+    if (!remindersLoaded || remindersSaving) return;
+    const next: RemindersSettings = { ...reminders, ...patch };
+    if (!next.enabled) next.autostart = false;
+    remindersSaving = true;
+    remindersError = null;
+    try {
+      reminders = await api.remindersSettingsSet(next);
+    } catch (e) {
+      remindersError = toApiError(e).message;
+      app.toast('error', toApiError(e).message, 6000);
+    } finally {
+      remindersSaving = false;
+    }
+  }
+
+  async function testReminder(): Promise<void> {
+    if (reminderTesting) return;
+    reminderTesting = true;
+    try {
+      await api.reminderTest();
+      app.toast('success', 'أُرسل إشعار تجريبي — تحقق من إشعارات Windows.');
+    } catch (e) {
+      app.toast('error', toApiError(e).message, 6000);
+    } finally {
+      reminderTesting = false;
+    }
+  }
+
+  // ------------------------------------------------------------- PIN lock
+
+  let pinCurrent = $state('');
+  let pinNew = $state('');
+  let pinConfirm = $state('');
+  let pinNote = $state<Note | null>(null);
+  let pinBusy = $state(false);
+  let confirmRemovePin = $state(false);
+  let pinRemoveInput = $state('');
+
+  const PIN_RE = /^\d{4,8}$/;
+
+  function clearPinFields(): void {
+    pinCurrent = '';
+    pinNew = '';
+    pinConfirm = '';
+    pinRemoveInput = '';
+  }
+
+  async function submitPin(): Promise<void> {
+    if (pinBusy) return;
+    pinNote = null;
+    if (!PIN_RE.test(pinNew)) {
+      pinNote = { ok: false, text: 'رمز PIN يجب أن يتكوّن من 4 إلى 8 أرقام.' };
+      return;
+    }
+    if (pinNew !== pinConfirm) {
+      pinNote = { ok: false, text: 'الرمزان الجديدان غير متطابقين.' };
+      return;
+    }
+    if (app.hasPin && !pinCurrent) {
+      pinNote = { ok: false, text: 'أدخل الرمز الحالي أولاً.' };
+      return;
+    }
+    const hadPin = app.hasPin;
+    pinBusy = true;
+    try {
+      await app.setPin(pinNew, hadPin ? pinCurrent : null);
+      clearPinFields();
+      pinNote = {
+        ok: true,
+        text: hadPin ? 'تم تحديث رمز PIN.' : 'تم تعيين رمز PIN. سيُطلب عند تشغيل التطبيق.',
+      };
+      app.toast('success', hadPin ? 'تم تحديث رمز PIN.' : 'تم تفعيل قفل التطبيق برمز PIN.');
+    } catch (e) {
+      pinNote = { ok: false, text: toApiError(e).message };
+    } finally {
+      pinBusy = false;
+    }
+  }
+
+  async function removePin(): Promise<void> {
+    if (pinBusy) return;
+    pinNote = null;
+    if (!pinRemoveInput) {
+      pinNote = { ok: false, text: 'أدخل الرمز الحالي لتأكيد الإزالة.' };
+      return;
+    }
+    pinBusy = true;
+    try {
+      await app.clearPin(pinRemoveInput);
+      clearPinFields();
+      confirmRemovePin = false;
+      pinNote = { ok: true, text: 'تمت إزالة قفل PIN من هذا الجهاز.' };
+      app.toast('success', 'تمت إزالة قفل PIN.');
+    } catch (e) {
+      pinNote = { ok: false, text: toApiError(e).message };
+    } finally {
+      pinBusy = false;
+    }
+  }
+
+  async function lockNow(): Promise<void> {
+    pinNote = null;
+    await app.lockNow();
+  }
+
+  // ---------------------------------------------------------------- feedback
+
+  let feedbackBusy = $state(false);
+
+  async function openFeedback(): Promise<void> {
+    if (feedbackBusy) return;
+    feedbackBusy = true;
+    try {
+      await api.openFeedback();
+    } catch (e) {
+      app.toast('error', toApiError(e).message, 6000);
+    } finally {
+      feedbackBusy = false;
+    }
+  }
 </script>
 
 <svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
@@ -650,10 +839,423 @@
     <div class="shortcuts">
       <div class="shortcuts-title">اختصارات لوحة المفاتيح</div>
       <div class="shortcut-list">
-        <span class="shortcut"><kbd>Alt</kbd> + <kbd>1</kbd>…<kbd>8</kbd> التنقل بين الشاشات</span>
-        <span class="shortcut"><kbd>Esc</kbd> إغلاق نافذة المساعد العائمة</span>
+        <span class="shortcut"><kbd>Alt</kbd> + <kbd>1</kbd>…<kbd>9</kbd> التنقل بين الشاشات</span>
+        <span class="shortcut"><kbd>Ctrl</kbd> + <kbd>K</kbd> البحث السريع</span>
+        <span class="shortcut"><kbd>Esc</kbd> إغلاق البحث السريع أو المساعد العائم</span>
       </div>
     </div>
+  </section>
+
+  <!-- ============================================================ study / absence -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title"><Icon name="percent" size={18} /> الدراسة والحرمان</div>
+      <span class="chip chip-accent">
+        الحد الحالي: <strong class="num">{fmtNum(app.study.absenceThreshold)}%</strong>
+      </span>
+    </div>
+    <p class="lead muted">
+      يُحسب الحرمان لكل مقرر على حدة، ولكل من النظري والعملي بشكل مستقل. يُعدّ الطالب محروماً من
+      المقرر عندما تتجاوز نسبة غيابه الحد المحدد، أما التساوي مع الحد فليس حرماناً.
+    </p>
+    <div class="fields">
+      <div class="field">
+        <label class="label" for="absence-threshold">حد الحرمان (%)</label>
+        <div class="threshold-row">
+          <div class="threshold-input-wrap">
+            <input
+              id="absence-threshold"
+              class="input input-ltr"
+              type="number"
+              min="0.5"
+              max="100"
+              step="0.5"
+              value={thresholdInput}
+              oninput={(e) => {
+                thresholdInput = (e.target as HTMLInputElement).value;
+                thresholdNote = null;
+              }}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void saveThreshold();
+                }
+              }}
+              disabled={thresholdSaving}
+              aria-label="حد الحرمان بالنسبة المئوية"
+            />
+            <span class="threshold-unit">%</span>
+          </div>
+          <button
+            type="button"
+            class="btn btn-primary"
+            onclick={saveThreshold}
+            disabled={!thresholdDirty || thresholdSaving}
+          >
+            {#if thresholdSaving}
+              <span class="spinner spinner-sm"></span>
+              جارٍ الحفظ…
+            {:else}
+              <Icon name="check" size={16} /> حفظ الحد
+            {/if}
+          </button>
+        </div>
+        {#if thresholdInput.trim().length > 0 && !thresholdValid}
+          <p class="threshold-error">أدخل قيمة بين 0.5 و100.</p>
+        {:else}
+          <p class="hint">
+            القيمة الافتراضية 25%. يُطبَّق الحد الجديد فوراً على مؤشر الحرمان في الرئيسية وقائمة
+            المقررات، وتُحسب الساعات المتبقية قبل الوصول إلى الحد.
+          </p>
+        {/if}
+        {#if thresholdNote}
+          <div class={{ 'inline-note': true, 'is-ok': thresholdNote.ok, 'is-error': !thresholdNote.ok }}>
+            <Icon name={thresholdNote.ok ? 'check' : 'alert'} size={14} />
+            <span>{thresholdNote.text}</span>
+          </div>
+        {/if}
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================================================ reminders -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title"><Icon name="bell" size={18} /> التنبيهات والتذكيرات</div>
+      {#if reminders.enabled}
+        <span class="chip chip-success"><Icon name="check" size={12} /> مفعّلة</span>
+      {:else}
+        <span class="chip">متوقفة</span>
+      {/if}
+    </div>
+    <p class="lead muted">
+      تنبيهات سطح المكتب عبر Windows اختيارية ومتوقفة افتراضياً. عند تفعيلها يعمل التطبيق في شريط
+      النظام ويحدّث البيانات في الخلفية كل ساعة، ولا تُرسل أي بيانات إضافية إلى أي جهة.
+    </p>
+
+    {#if remindersError && !remindersLoaded}
+      <div class="result-box is-error" role="alert">
+        <Icon name="alert" size={17} />
+        <div class="result-text">
+          <div>تعذّر تحميل إعدادات التذكيرات: {remindersError}</div>
+          <button type="button" class="btn btn-outline btn-sm retry-btn" onclick={() => void loadReminders()}>
+            إعادة المحاولة
+          </button>
+        </div>
+      </div>
+    {:else if !remindersLoaded}
+      <div class="load-row"><span class="spinner"></span> جارٍ تحميل إعدادات التذكيرات…</div>
+    {:else}
+      <div class="switch-list">
+        <label class="switch switch-row">
+          <input
+            type="checkbox"
+            checked={reminders.enabled}
+            disabled={remindersSaving}
+            onchange={(e) => void updateReminders({ enabled: (e.target as HTMLInputElement).checked })}
+          />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">
+            <span class="switch-title">تفعيل التذكيرات والعمل في الخلفية</span>
+            <span class="switch-desc">
+              يُبقي التطبيق في شريط النظام عند إغلاق النافذة، ويجلب الإعلانات ويحدّث بياناتك دورياً
+              ليرسل التذكيرات. عند إيقافه يعود الإغلاق إلى إنهاء التطبيق.
+            </span>
+          </span>
+        </label>
+
+        <label class="switch switch-row">
+          <input
+            type="checkbox"
+            checked={reminders.lectures}
+            disabled={!reminders.enabled || remindersSaving}
+            onchange={(e) => void updateReminders({ lectures: (e.target as HTMLInputElement).checked })}
+          />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">
+            <span class="switch-title">تذكير بالمحاضرة القادمة</span>
+            <span class="switch-desc">إشعار قبل بدء المحاضرة بعشر دقائق حسب جدول اليوم.</span>
+          </span>
+        </label>
+
+        <label class="switch switch-row">
+          <input
+            type="checkbox"
+            checked={reminders.exams}
+            disabled={!reminders.enabled || remindersSaving}
+            onchange={(e) => void updateReminders({ exams: (e.target as HTMLInputElement).checked })}
+          />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">
+            <span class="switch-title">تذكير بالامتحانات</span>
+            <span class="switch-desc">
+              تذكير مساء اليوم السابق للامتحان (من الساعة 6 مساءً) وصباح يوم الامتحان (من الساعة 7
+              صباحاً).
+            </span>
+          </span>
+        </label>
+
+        <label class="switch switch-row">
+          <input
+            type="checkbox"
+            checked={reminders.announcements}
+            disabled={!reminders.enabled || remindersSaving}
+            onchange={(e) =>
+              void updateReminders({ announcements: (e.target as HTMLInputElement).checked })}
+          />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">
+            <span class="switch-title">إشعار عند نشر إعلان جديد للكلية</span>
+            <span class="switch-desc">يُشعَر عند ظهور إعلان جديد على الموقع الرسمي للكلية.</span>
+          </span>
+        </label>
+
+        <label class="switch switch-row">
+          <input
+            type="checkbox"
+            checked={reminders.changes}
+            disabled={!reminders.enabled || remindersSaving}
+            onchange={(e) => void updateReminders({ changes: (e.target as HTMLInputElement).checked })}
+          />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">
+            <span class="switch-title">إشعار عند تغيّر الدرجات أو الجدول</span>
+            <span class="switch-desc">
+              إشعار عام عند تغيّر درجاتك أو جدول المحاضرات أو الامتحانات بعد تحديث الخلفية.
+            </span>
+          </span>
+        </label>
+
+        <label class="switch switch-row">
+          <input
+            type="checkbox"
+            checked={reminders.autostart}
+            disabled={!reminders.enabled || remindersSaving}
+            onchange={(e) => void updateReminders({ autostart: (e.target as HTMLInputElement).checked })}
+          />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">
+            <span class="switch-title">تشغيل التطبيق تلقائياً مع Windows</span>
+            <span class="switch-desc">
+              يبدأ التطبيق مع تسجيل الدخول إلى Windows ليعمل في الخلفية. يُلغى تلقائياً عند إيقاف
+              التذكيرات.
+            </span>
+          </span>
+        </label>
+      </div>
+
+      {#if remindersError}
+        <div class="inline-note is-error" role="alert">
+          <Icon name="alert" size={14} />
+          <span>{remindersError}</span>
+        </div>
+      {/if}
+
+      <div class="test-row reminders-actions">
+        <button
+          type="button"
+          class="btn btn-soft"
+          onclick={testReminder}
+          disabled={reminderTesting || remindersSaving}
+        >
+          {#if reminderTesting}
+            <span class="spinner spinner-sm"></span>
+            جارٍ الإرسال…
+          {:else}
+            <Icon name="bell" size={16} /> إرسال إشعار تجريبي
+          {/if}
+        </button>
+        <span class="hint">
+          يتطلب السماح بالإشعارات من إعدادات Windows. عند وجود قفل PIN لن تُرسل التذكيرات أثناء القفل.
+        </span>
+      </div>
+    {/if}
+  </section>
+
+  <!-- ================================================================ PIN lock -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title"><Icon name="lock" size={18} /> قفل التطبيق برمز PIN</div>
+      {#if app.hasPin}
+        <span class="chip chip-success"><Icon name="shield" size={12} /> القفل مفعّل</span>
+      {:else}
+        <span class="chip">غير مفعّل</span>
+      {/if}
+    </div>
+    <p class="lead muted">
+      حماية اختيارية إضافية على هذا الجهاز. يُخزَّن الرمز كبصمة <span class="ltr">Argon2id</span> مع
+      مِلح عشوائي في Windows Credential Manager، ولا تُخزَّن بياناتك كنص داخلية بسببه. عند التفعيل
+      يُطلب الرمز عند كل تشغيل وعند القفل اليدوي.
+    </p>
+
+    {#if app.hasPin}
+      <div class="fields">
+        <div class="pin-grid">
+          <div class="field">
+            <label class="label" for="pin-current">الرمز الحالي</label>
+            <input
+              id="pin-current"
+              class="input input-ltr"
+              type="password"
+              inputmode="numeric"
+              maxlength="8"
+              autocomplete="off"
+              placeholder="••••"
+              bind:value={pinCurrent}
+              disabled={pinBusy}
+            />
+          </div>
+          <div class="field">
+            <label class="label" for="pin-new">الرمز الجديد (4–8 أرقام)</label>
+            <input
+              id="pin-new"
+              class="input input-ltr"
+              type="password"
+              inputmode="numeric"
+              maxlength="8"
+              autocomplete="off"
+              placeholder="••••"
+              bind:value={pinNew}
+              disabled={pinBusy}
+            />
+          </div>
+          <div class="field">
+            <label class="label" for="pin-confirm">تأكيد الرمز الجديد</label>
+            <input
+              id="pin-confirm"
+              class="input input-ltr"
+              type="password"
+              inputmode="numeric"
+              maxlength="8"
+              autocomplete="off"
+              placeholder="••••"
+              bind:value={pinConfirm}
+              disabled={pinBusy}
+            />
+          </div>
+        </div>
+        <div class="pin-actions">
+          <button type="button" class="btn btn-primary" onclick={submitPin} disabled={pinBusy}>
+            {#if pinBusy}
+              <span class="spinner spinner-sm"></span>
+              جارٍ الحفظ…
+            {:else}
+              <Icon name="check" size={16} /> تحديث رمز PIN
+            {/if}
+          </button>
+          <button type="button" class="btn btn-outline" onclick={lockNow} disabled={pinBusy}>
+            <Icon name="lock" size={15} /> قفل التطبيق الآن
+          </button>
+          <button
+            type="button"
+            class="btn btn-danger btn-sm"
+            onclick={() => {
+              confirmRemovePin = true;
+              pinRemoveInput = '';
+              pinNote = null;
+            }}
+            disabled={pinBusy}
+          >
+            <Icon name="trash" size={15} /> إزالة القفل
+          </button>
+        </div>
+      </div>
+
+      {#if confirmRemovePin}
+        <div class="confirm-box is-danger">
+          <Icon name="alert" size={17} />
+          <div class="confirm-text">
+            <strong>إزالة قفل PIN من هذا الجهاز؟</strong>
+            <span>
+              سيُحذف الرمز المشفّر من Windows Credential Manager ويُفتح التطبيق دون رمز عند التشغيل
+              القادم. أدخل الرمز الحالي للتأكيد.
+            </span>
+            <input
+              class="input input-ltr pin-remove-input"
+              type="password"
+              inputmode="numeric"
+              maxlength="8"
+              autocomplete="off"
+              placeholder="الرمز الحالي"
+              bind:value={pinRemoveInput}
+              disabled={pinBusy}
+              aria-label="الرمز الحالي لتأكيد الإزالة"
+            />
+          </div>
+          <div class="confirm-actions">
+            <button type="button" class="btn btn-danger-solid btn-sm" onclick={removePin} disabled={pinBusy}>
+              {#if pinBusy}<span class="spinner spinner-sm"></span>{/if}
+              تأكيد الإزالة
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              onclick={() => {
+                confirmRemovePin = false;
+                pinRemoveInput = '';
+              }}
+              disabled={pinBusy}
+            >
+              إلغاء
+            </button>
+          </div>
+        </div>
+      {/if}
+    {:else}
+      <div class="fields">
+        <div class="pin-grid">
+          <div class="field">
+            <label class="label" for="pin-new">رمز PIN جديد (4–8 أرقام)</label>
+            <input
+              id="pin-new"
+              class="input input-ltr"
+              type="password"
+              inputmode="numeric"
+              maxlength="8"
+              autocomplete="off"
+              placeholder="••••"
+              bind:value={pinNew}
+              disabled={pinBusy}
+            />
+          </div>
+          <div class="field">
+            <label class="label" for="pin-confirm">تأكيد الرمز</label>
+            <input
+              id="pin-confirm"
+              class="input input-ltr"
+              type="password"
+              inputmode="numeric"
+              maxlength="8"
+              autocomplete="off"
+              placeholder="••••"
+              bind:value={pinConfirm}
+              disabled={pinBusy}
+            />
+          </div>
+        </div>
+        <div class="pin-actions">
+          <button type="button" class="btn btn-primary" onclick={submitPin} disabled={pinBusy}>
+            {#if pinBusy}
+              <span class="spinner spinner-sm"></span>
+              جارٍ التفعيل…
+            {:else}
+              <Icon name="lock" size={16} /> تفعيل القفل
+            {/if}
+          </button>
+        </div>
+      </div>
+    {/if}
+
+    {#if pinNote}
+      <div class={{ 'inline-note': true, 'is-ok': pinNote.ok, 'is-error': !pinNote.ok }}>
+        <Icon name={pinNote.ok ? 'check' : 'alert'} size={14} />
+        <span>{pinNote.text}</span>
+      </div>
+    {/if}
+    <p class="hint pin-hint">
+      تنبيه: لا توجد طريقة لاستعادة الرمز عند نسيانه؛ يمكن إزالته بحذف بيانات التطبيق أو إعادة
+      تثبيته. احرص على تذكّر الرمز.
+    </p>
   </section>
 
   <!-- =============================================================== assistant -->
@@ -1137,7 +1739,32 @@
           فقط، دون أي بيانات شخصية.
         </span>
       </li>
+      <li>
+        <Icon name="megaphone" size={15} />
+        <span>
+          إعلانات الكلية تُجلب من الموقع الرسمي <span class="ltr">cit.edu.ly</span> فقط وتُحفظ محلياً
+          للاطلاع دون اتصال، ولا تحتوي صوراً ولا تُرسل أي بيانات حسابك.
+        </span>
+      </li>
     </ul>
+
+    <div class="support-row">
+      <div class="support-text">
+        <div class="strong">هل لديك ملاحظة أو اقتراح؟</div>
+        <div class="small muted">
+          يفتح صفحة الملاحظات على GitHub في المتصفح دون إرسال أي بيانات تلقائياً. اكتب ملاحظتك بحرية
+          دون إرفاق معلوماتك الشخصية.
+        </div>
+      </div>
+      <button type="button" class="btn btn-outline" onclick={openFeedback} disabled={feedbackBusy}>
+        {#if feedbackBusy}
+          <span class="spinner spinner-sm"></span>
+          جارٍ الفتح…
+        {:else}
+          <Icon name="message" size={16} /> إرسال ملاحظة
+        {/if}
+      </button>
+    </div>
   </section>
 </div>
 
@@ -1928,6 +2555,84 @@
     flex: none;
     margin-top: 4px;
     color: var(--accent);
+  }
+  .support-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .support-text {
+    flex: 1 1 260px;
+    min-width: 0;
+    line-height: 1.75;
+  }
+
+  /* ------------------------------------------------------ study / reminders / PIN */
+  .threshold-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .threshold-input-wrap {
+    position: relative;
+    flex: 0 0 150px;
+    direction: ltr;
+  }
+  .threshold-input-wrap .input {
+    padding-inline-end: 34px;
+    height: 42px;
+    font-weight: 700;
+  }
+  .threshold-unit {
+    position: absolute;
+    inset-inline-end: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-faint);
+    font-size: 13px;
+    font-weight: 700;
+    pointer-events: none;
+  }
+  .threshold-error {
+    font-size: 12px;
+    color: var(--danger);
+    line-height: 1.6;
+  }
+  .reminders-actions {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .test-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .pin-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+  }
+  .pin-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .pin-remove-input {
+    margin-top: 8px;
+    max-width: 200px;
+    height: 38px;
+  }
+  .pin-hint {
+    margin-top: 12px;
   }
 
   @media (max-width: 760px) {

@@ -352,6 +352,7 @@ export type SyncEvent =
 export interface BootstrapInfo {
   accountId: string | null;
   cached: CachedData | null;
+  locked?: boolean;
 }
 
 export interface LoginResult {
@@ -461,4 +462,158 @@ export interface PdfResult {
   path: string;
   fileName: string;
   section: string;
+}
+
+// -------------------------------------------------------------------- 1.2.0
+
+export interface Announcement {
+  id: number;
+  category: string;
+  title: string;
+  excerpt: string;
+  body: string | null;
+  dateText: string;
+  publishedAt: string | null;
+  url: string;
+  fetchedAt: number;
+}
+
+export interface AnnouncementSyncResult {
+  items: Announcement[];
+  newIds: number[];
+  checkedAt: number;
+}
+
+export interface AnnouncementCache {
+  items: Announcement[];
+  lastCheckedAt: number | null;
+}
+
+export interface StudySettings {
+  absenceThreshold: number;
+}
+
+export type AbsenceLevel = 'safe' | 'near' | 'deprived' | 'unknown';
+
+export interface AbsenceStat {
+  label: string;
+  percent: number | null;
+  threshold: number;
+  allowedHours: number | null;
+  absentHours: number | null;
+  remainingHours: number | null;
+  level: AbsenceLevel;
+}
+
+export interface CourseAbsence {
+  key: string;
+  code: string;
+  name: string;
+  level: AbsenceLevel;
+  worstPercent: number | null;
+  stats: AbsenceStat[];
+}
+
+export interface AbsenceReport {
+  threshold: number;
+  courses: CourseAbsence[];
+  deprivedCount: number;
+  nearCount: number;
+  evaluatedCount: number;
+  overallPercent: number | null;
+  overallHours: number | null;
+}
+
+export interface BriefingLecture {
+  course: string;
+  kind: string | null;
+  location: string | null;
+  state: 'ongoing' | 'upcoming' | string;
+  startTime: string;
+  endTime: string;
+  minutes: number;
+}
+
+export interface BriefingExam {
+  courseName: string;
+  courseCode: string;
+  dateText: string;
+  dateIso: string;
+  daysLeft: number;
+}
+
+export interface BriefingAbsence {
+  course: string;
+  percent: number;
+  threshold: number;
+  level: AbsenceLevel;
+}
+
+export interface TodayBriefing {
+  weekday: string;
+  nextLecture: BriefingLecture | null;
+  nextExam: BriefingExam | null;
+  absence: BriefingAbsence | null;
+}
+
+export interface GradeOption {
+  value: number;
+  label: string;
+}
+
+export interface GpaPoint {
+  term: string;
+  gpa: number | null;
+  units: number;
+}
+
+export interface GpaCourseOption {
+  key: string;
+  code: string;
+  name: string;
+  units: number;
+}
+
+export interface GpaOverview {
+  trend: GpaPoint[];
+  cumulativeGpa: number | null;
+  cumulativePoints: number;
+  cumulativeUnits: number;
+  currentCourses: GpaCourseOption[];
+  gradeScale: GradeOption[];
+}
+
+export interface GpaSelection {
+  key: string;
+  gradeValue: number;
+}
+
+export interface GpaSimulation {
+  termGpa: number | null;
+  cumulativeGpa: number | null;
+  termUnits: number;
+  termPoints: number;
+  projectedUnits: number;
+  projectedPoints: number;
+}
+
+export interface RemindersSettings {
+  enabled: boolean;
+  lectures: boolean;
+  exams: boolean;
+  announcements: boolean;
+  changes: boolean;
+  autostart: boolean;
+}
+
+export interface SecurityStatus {
+  hasPin: boolean;
+  locked: boolean;
+}
+
+export interface CalendarExportResult {
+  kind: string;
+  path: string;
+  fileName: string;
+  events: number;
 }

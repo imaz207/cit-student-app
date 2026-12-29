@@ -20,6 +20,7 @@
     { screen: 'plan', label: 'الخطة الدراسية', icon: 'map', section: 'plan' },
     { screen: 'contact', label: 'التواصل', icon: 'message', section: 'contact' },
     { screen: 'result', label: 'النتيجة', icon: 'shield', section: 'result' },
+    { screen: 'announcements', label: 'الإعلانات', icon: 'megaphone' },
   ];
 
   function dotClass(section: SectionKey | undefined): string {
@@ -107,6 +108,17 @@
       <Icon name="settings" size={19} />
       <span>الإعدادات</span>
     </button>
+    {#if app.hasPin}
+      <button
+        type="button"
+        class="foot-btn foot-icon"
+        onclick={() => app.lockNow()}
+        title="قفل التطبيق"
+        aria-label="قفل التطبيق"
+      >
+        <Icon name="lock" size={19} />
+      </button>
+    {/if}
     <button
       type="button"
       class="foot-btn foot-icon"

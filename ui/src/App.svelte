@@ -16,6 +16,10 @@
   import Assistant from './lib/components/Assistant.svelte';
   import AssistantWidget from './lib/components/AssistantWidget.svelte';
   import Settings from './lib/components/Settings.svelte';
+  import Announcements from './lib/components/Announcements.svelte';
+  import LockScreen from './lib/components/LockScreen.svelte';
+  import QuickSearch from './lib/components/QuickSearch.svelte';
+  import CalendarDialog from './lib/components/CalendarDialog.svelte';
   import PrintDoc from './lib/components/PrintDoc.svelte';
   import PdfResultDialog from './lib/components/PdfResultDialog.svelte';
 
@@ -28,7 +32,8 @@
 
   let contentEl = $state<HTMLElement | null>(null);
 
-  // Alt+1..8 jumps between the main screens; Esc closes the floating assistant.
+  // Alt+1..9 jumps between the main screens; Ctrl+K opens quick search;
+  // Esc closes the floating assistant or the quick search palette.
   const SHORTCUT_SCREENS: Screen[] = [
     'dashboard',
     'timetable',
@@ -38,6 +43,7 @@
     'plan',
     'contact',
     'result',
+    'announcements',
   ];
 
   function isTypingTarget(target: EventTarget | null): boolean {
@@ -56,13 +62,25 @@
     void app.init();
 
     const onKeydown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey) return;
+      if (e.defaultPrevented) return;
+      // Ctrl+K (or Cmd+K) opens the quick search palette from anywhere.
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        if (!app.hasAccount || app.locked) return;
+        e.preventDefault();
+        app.toggleQuickSearch();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Escape' && app.quickSearchOpen) {
+        app.closeQuickSearch();
+        return;
+      }
       if (e.key === 'Escape' && app.chatOpen) {
         app.closeChat();
         return;
       }
       if (!e.altKey || e.shiftKey || !app.hasAccount || isTypingTarget(e.target)) return;
-      const match = /^Digit([1-8])$/.exec(e.code);
+      const match = /^Digit([1-9])$/.exec(e.code);
       if (!match) return;
       const target = SHORTCUT_SCREENS[Number(match[1]) - 1];
       if (!target) return;
@@ -91,6 +109,8 @@
     <div class="spinner spinner-lg splash-spin"></div>
     <p class="splash-note">جارٍ تجهيز التطبيق…</p>
   </div>
+{:else if app.locked}
+  <LockScreen />
 {:else if !app.hasAccount}
   <Login />
 {:else}
@@ -117,6 +137,8 @@
               <Contact />
             {:else if app.screen === 'result'}
               <ResultPage />
+            {:else if app.screen === 'announcements'}
+              <Announcements />
             {:else if app.screen === 'chat'}
               <Assistant />
             {:else if app.screen === 'settings'}
@@ -128,6 +150,8 @@
     </div>
     <AssistantWidget />
     <PdfResultDialog />
+    <CalendarDialog />
+    <QuickSearch />
   </div>
 {/if}
 

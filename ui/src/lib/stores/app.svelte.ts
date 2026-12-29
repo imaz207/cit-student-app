@@ -14,15 +14,21 @@ import {
 } from '../api';
 import {
   SECTION_KEYS,
+  type AbsenceReport,
   type AccountRecord,
+  type Announcement,
   type CachedData,
+  type CalendarExportResult,
+  type GpaOverview,
   type LoginResult,
   type NavigateEvent,
   type PdfResult,
   type SectionKey,
   type SectionOutcome,
+  type StudySettings,
   type SyncEvent,
   type SyncReport,
+  type TodayBriefing,
   type UpdateInfo,
 } from '../types';
 import { assistant } from './assistant.svelte';
@@ -36,6 +42,7 @@ export type Screen =
   | 'plan'
   | 'contact'
   | 'result'
+  | 'announcements'
   | 'chat'
   | 'settings';
 
@@ -48,6 +55,7 @@ export const SCREEN_TITLES: Record<Screen, string> = {
   plan: 'الخطة الدراسية',
   contact: 'الرسائل والتواصل',
   result: 'النتيجة',
+  announcements: 'إعلانات الكلية',
   chat: 'المساعد الذكي',
   settings: 'الإعدادات',
 };
@@ -139,6 +147,29 @@ class AppStore {
   // Focus requests coming from the AI `navigate` tool.
   courseFocus = $state<CourseFocus | null>(null);
   timetableFocus = $state<TimetableFocus | null>(null);
+  /** Request to open a specific announcement (from quick search / assistant). */
+  announcementFocus = $state<{ id: number; nonce: number } | null>(null);
+
+  // Optional PIN lock (device-level, stored hashed in Windows Credential Manager).
+  locked = $state(false);
+  hasPin = $state(false);
+
+  // Study helpers (absence monitor, today strip, GPA tools, announcements).
+  study = $state<StudySettings>({ absenceThreshold: 25 });
+  absence = $state<AbsenceReport | null>(null);
+  briefing = $state<TodayBriefing | null>(null);
+  gpa = $state<GpaOverview | null>(null);
+  announcements = $state<Announcement[]>([]);
+  announcementsCheckedAt = $state<number | null>(null);
+  announcementsSyncing = $state(false);
+  announcementsError = $state<string | null>(null);
+
+  // Quick search palette (Ctrl+K).
+  quickSearchOpen = $state(false);
+
+  // Calendar (.ics) export state.
+  calendarBusy = $state(false);
+  calendarResult = $state<CalendarExportResult | null>(null);
 
   #bound = false;
   #toastSeq = 0;
@@ -214,28 +245,284 @@ class AppStore {
       }
     }
     try {
-      const boot = await api.bootstrap();
-      this.accountId = boot.accountId;
-      this.cached = boot.cached;
+      const [boot, sec] = await Promise.all([
+        api.bootstrap(),
+        api.securityStatus().catch(() => ({ hasPin: false, locked: false })),
+      ]);
+      this.hasPin = sec.hasPin;
+      this.locked = boot.locked === true || sec.locked;
+      if (!this.locked) {
+        this.accountId = boot.accountId;
+        this.cached = boot.cached;
+      }
     } catch (e) {
       const err = toApiError(e);
       this.toast('error', err.message);
     }
     this.booted = true;
     void this.checkUpdate();
-    if (this.accountId) {
-      await assistant.init();
-      if (isMockMode()) {
-        const mock = await mockModule();
-        const cfg = mock.mockBootConfig();
-        if (cfg.conv) await assistant.openConversation(cfg.conv);
-      } else {
-        void this.syncNow();
-      }
-    } else {
+    if (this.locked) return;
+    await this.#startSession();
+  }
+
+  /** Load assistant + cached/derived data once a session is available. */
+  async #startSession(): Promise<void> {
+    if (!this.accountId) {
       void this.loadSavedAccounts();
+      return;
+    }
+    await assistant.init();
+    if (isMockMode()) {
+      const mock = await mockModule();
+      const cfg = mock.mockBootConfig();
+      if (cfg.conv) await assistant.openConversation(cfg.conv);
+    } else {
+      void this.syncNow();
+    }
+    void this.loadStudy();
+    void this.loadAnnouncements();
+    void this.loadGpa();
+  }
+
+  // ------------------------------------------------------- study / 1.2.0
+
+  /** Load the absence threshold and computed reports from the backend. */
+  async loadStudy(): Promise<void> {
+    if (!this.accountId || this.locked) return;
+    try {
+      const [settings, absence, briefing] = await Promise.all([
+        api.studySettingsGet(),
+        api.absenceReport(),
+        api.todayBriefing(),
+      ]);
+      this.study = settings;
+      this.absence = absence;
+      this.briefing = briefing;
+    } catch {
+      /* keep the previous snapshot */
     }
   }
+
+  /** Refresh only the "today" strip (called periodically by TodayStrip). */
+  async refreshBriefing(): Promise<void> {
+    if (!this.accountId || this.locked) return;
+    try {
+      this.briefing = await api.todayBriefing();
+    } catch {
+      /* keep the previous snapshot */
+    }
+  }
+
+  /** Persist a new absence threshold and recompute the per-course report. */
+  async setAbsenceThreshold(value: number): Promise<void> {
+    const saved = await api.studySettingsSet({ absenceThreshold: value });
+    this.study = saved;
+    await this.loadStudy();
+  }
+
+  async loadGpa(): Promise<void> {
+    if (!this.accountId || this.locked) return;
+    try {
+      this.gpa = await api.gpaOverview();
+    } catch {
+      /* keep the previous snapshot */
+    }
+  }
+
+  async loadAnnouncements(): Promise<void> {
+    if (this.locked) return;
+    try {
+      const cache = await api.announcementsCached();
+      this.announcements = cache.items;
+      this.announcementsCheckedAt = cache.lastCheckedAt;
+    } catch {
+      /* keep the previous snapshot */
+    }
+  }
+
+  /** Fetch the official announcements board (public data from cit.edu.ly). */
+  async syncAnnouncements(manual = false): Promise<void> {
+    if (this.announcementsSyncing || this.locked) return;
+    this.announcementsSyncing = true;
+    this.announcementsError = null;
+    try {
+      const res = await api.announcementsSync();
+      this.announcements = res.items;
+      this.announcementsCheckedAt = res.checkedAt;
+      if (manual) {
+        const n = res.newIds.length;
+        this.toast(
+          'success',
+          n > 0 ? `تم تحديث الإعلانات — ${n} ${n === 1 ? 'إعلان جديد' : 'إعلانات جديدة'}.` : 'تم تحديث الإعلانات.',
+        );
+      }
+    } catch (e) {
+      const err = toApiError(e);
+      this.announcementsError = err.message;
+      if (manual) this.toast('error', err.message, 6000);
+    } finally {
+      this.announcementsSyncing = false;
+    }
+  }
+
+  async openAnnouncement(id: number): Promise<void> {
+    try {
+      await api.announcementsOpen(id);
+    } catch (e) {
+      this.toast('error', toApiError(e).message, 6000);
+    }
+  }
+
+  focusAnnouncement(id: number): void {
+    this.announcementFocus = { id, nonce: Date.now() };
+    if (this.screen !== 'announcements') this.screen = 'announcements';
+  }
+
+  // ---------------------------------------------------------- calendar .ics
+
+  async exportCalendar(kind: 'timetable' | 'exams'): Promise<void> {
+    if (this.calendarBusy) return;
+    this.calendarBusy = true;
+    try {
+      const res = await api.calendarExport(kind);
+      this.calendarResult = res;
+    } catch (e) {
+      this.toast('error', toApiError(e).message, 6500);
+    } finally {
+      this.calendarBusy = false;
+    }
+  }
+
+  async openCalendarResult(): Promise<void> {
+    const res = this.calendarResult;
+    if (!res) return;
+    try {
+      await api.openExportedFile(res.path);
+      this.calendarResult = null;
+    } catch (e) {
+      this.toast('error', toApiError(e).message, 6000);
+    }
+  }
+
+  // ----------------------------------------------------------- quick search
+
+  openQuickSearch(): void {
+    if (!this.hasAccount || this.locked) return;
+    this.quickSearchOpen = true;
+  }
+
+  closeQuickSearch(): void {
+    this.quickSearchOpen = false;
+  }
+
+  toggleQuickSearch(): void {
+    if (this.quickSearchOpen) this.closeQuickSearch();
+    else this.openQuickSearch();
+  }
+
+  // ------------------------------------------------------ PIN lock (optional)
+
+  async loadSecurity(): Promise<void> {
+    try {
+      const s = await api.securityStatus();
+      this.hasPin = s.hasPin;
+      this.locked = s.locked;
+    } catch {
+      /* keep the previous state */
+    }
+  }
+
+  async setPin(pin: string, currentPin?: string | null): Promise<void> {
+    const s = await api.securitySetPin(pin, currentPin);
+    this.hasPin = s.hasPin;
+    this.locked = s.locked;
+  }
+
+  async clearPin(pin: string): Promise<void> {
+    const s = await api.securityClearPin(pin);
+    this.hasPin = s.hasPin;
+    this.locked = s.locked;
+  }
+
+  async lockNow(): Promise<void> {
+    if (!this.hasPin || this.locked) return;
+    try {
+      const s = await api.securityLock();
+      this.hasPin = s.hasPin;
+      if (!s.locked) return;
+      if (assistant.streaming) {
+        try {
+          await assistant.cancel();
+        } catch {
+          /* ignore */
+        }
+      }
+      this.locked = true;
+      this.accountId = null;
+      this.cached = null;
+      this.absence = null;
+      this.briefing = null;
+      this.gpa = null;
+      this.announcements = [];
+      this.announcementsCheckedAt = null;
+      this.quickSearchOpen = false;
+      this.chatOpen = false;
+      this.screen = 'dashboard';
+      this.calendarResult = null;
+      assistant.reset();
+    } catch (e) {
+      this.toast('error', toApiError(e).message);
+    }
+  }
+
+  async verifyPin(pin: string): Promise<boolean> {
+    try {
+      await api.securityVerifyPin(pin);
+      this.locked = false;
+      await this.#resumeAfterUnlock();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async #resumeAfterUnlock(): Promise<void> {
+    try {
+      const boot = await api.bootstrap();
+      this.accountId = boot.accountId;
+      this.cached = boot.cached;
+      await this.loadSecurity();
+    } catch (e) {
+      this.toast('error', toApiError(e).message);
+      return;
+    }
+    await this.#startSession();
+  }
+
+  /** Short Arabic description of the current screen for the AI assistant. */
+  screenContext(): string | undefined {
+    if (!this.hasAccount || this.locked) return undefined;
+    const parts = [`الشاشة الحالية: ${SCREEN_TITLES[this.screen]}`];
+    if (this.term) parts.push(`الفصل الحالي: ${this.term}`);
+    if (
+      (this.screen === 'dashboard' || this.screen === 'courses') &&
+      this.absence &&
+      this.absence.courses.length > 0
+    ) {
+      const risky = this.absence.courses
+        .filter((c) => c.level === 'deprived' || c.level === 'near')
+        .sort((a, b) => (b.worstPercent ?? 0) - (a.worstPercent ?? 0))
+        .slice(0, 3)
+        .map((c) => `${c.name} (${c.worstPercent ?? '؟'}% — ${c.level === 'deprived' ? 'محروم' : 'قريب'})`);
+      if (risky.length > 0) parts.push(`مقررات تحتاج انتباهاً في الحرمان: ${risky.join('، ')}`);
+    }
+    if (this.screen === 'announcements') {
+      parts.push(`عدد الإعلانات المحمّلة: ${this.announcements.length}`);
+    }
+    return parts.join(' — ');
+  }
+
+
 
   // ----------------------------------------------------------------- theme
 
@@ -448,6 +735,7 @@ class AppStore {
   handleNavigate(ev: NavigateEvent): void {
     const screen = ev.screen;
     if (!NAV_SCREENS.has(screen)) return;
+    this.quickSearchOpen = false;
     const params = ev.params ?? {};
     const nonce = Date.now();
     if (screen === 'chat') {
@@ -475,6 +763,9 @@ class AppStore {
     } catch {
       /* keep the previous snapshot */
     }
+    void this.loadStudy();
+    void this.loadGpa();
+    void this.loadAnnouncements();
   }
 
   handleSyncEvent(ev: SyncEvent): void {
@@ -611,6 +902,9 @@ class AppStore {
       }
     }
     await assistant.init();
+    void this.loadStudy();
+    void this.loadAnnouncements();
+    void this.loadGpa();
   }
 
   #loginFailed(e: unknown, saved: boolean): void {
@@ -669,6 +963,17 @@ class AppStore {
     this.loginError = null;
     this.courseFocus = null;
     this.timetableFocus = null;
+    this.announcementFocus = null;
+    this.quickSearchOpen = false;
+    this.calendarResult = null;
+    this.study = { absenceThreshold: 25 };
+    this.absence = null;
+    this.briefing = null;
+    this.gpa = null;
+    this.announcements = [];
+    this.announcementsCheckedAt = null;
+    this.announcementsError = null;
+    this.announcementsSyncing = false;
     this.screen = 'dashboard';
     this.chatOpen = false;
     this.chatReturnScreen = 'dashboard';

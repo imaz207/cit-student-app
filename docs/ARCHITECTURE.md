@@ -17,7 +17,7 @@
               │ مخزن أسرار Windows   │                          │ (يعتمد على cit-core) │
               └──────────┬───────────┘                          └──────────┬───────────┘
                          ▼                                                 ▼
-              erp.cit.edu.ly (HTTPS)                        أي مزوّد OpenAI-compatible (HTTPS)
+        erp.cit.edu.ly (HTTPS) · cit.edu.ly (HTTPS، إعلانات عامة)     أي مزوّد OpenAI-compatible (HTTPS)
 ```
 
 `cit-core` و`cit-ai` مستقلان تماماً عن Tauri ويمكن تشغيلهما من `cit-cli` والاختبارات.
@@ -27,9 +27,13 @@
 | الملف | المسؤولية |
 | --- | --- |
 | `client.rs` | `CitClient`: جلسة HTTP للمنظومة، تسجيل الدخول/الخروج، جلب الصفحات، فحص `result.php`، جلب الصورة الشخصية. يفرض HTTPS ومضيف `erp.cit.edu.ly`، لا يتبع التحويلات تلقائياً، ويطبّق فاصلاً زمنياً بين الطلبات. |
-| `models/` | بنى البيانات (`Dashboard`, `Timetable`, `ExamSchedule`, `CoursesPage`, `Transcript`, `RequiredPlan`, `ContactPage`, `GenericPage`) بصيغة camelCase وسمة `#[serde(default)]` لتحمّل تطوّر المخطط. |
-| `parsers/` | محلّلات HTML لكل صفحة، مختبرة على fixtures حقيقية مجهّلة. |
-| `store.rs` | SQLite (WAL) عبر `rusqlite`: `meta`, `accounts`, `snapshots`, `section_status`, `photos`, `settings`, `chat_conversations`, `chat_messages`. |
+| `site.rs` | `CitSiteClient`: عميل HTTP عام مجهول لموقع الكلية `https://cit.edu.ly` (بلا كوكيز ولا جلسة)، HTTPS فقط ومضيف مثبّت، بلا تحويلات، وحد 2MB للصفحة. |
+| `announcements.rs` | `AnnouncementService`: مزامنة الإعلانات من الصفحة الرئيسية + صفحات التفاصيل الناقصة فقط، تخزينها محلياً (حتى 60 إعلاناً) وخدمة النسخة المحفوظة دون إنترنت. |
+| `models/` | بنى البيانات (`Dashboard`, `Timetable`, `ExamSchedule`, `CoursesPage`, `Transcript`, `RequiredPlan`, `ContactPage`, `GenericPage`, `Announcement`) بصيغة camelCase وسمة `#[serde(default)]` لتحمّل تطوّر المخطط. |
+| `parsers/` | محلّلات HTML لكل صفحة، ومحلّل الإعلانات (`announcements.rs`)، مختبرة على fixtures حقيقية مجهّلة. |
+| `study.rs` | حسابات الدراسة في Rust: تقييم الغياب/الحرمان لكل مقرر (`evaluate_absence`، قاعدة صارمة `percent > threshold` وحد افتراضي 25% قابل للتعديل)، ملخص اليوم (`today_briefing`)، اتجاه المعدل وحاسبة «ماذا لو» (`gpa_overview`, `gpa_simulate`)، وإعدادات الدراسة (`study.settings`). |
+| `ics.rs` | توليد ملفات التقويم `.ics` للجدول والامتحانات وكتابتها بأسماء فريدة. |
+| `store.rs` | SQLite (WAL) عبر `rusqlite`: `meta`, `accounts`, `snapshots`, `section_status`, `photos`, `settings`, `chat_conversations`, `chat_messages`, `announcements`. |
 | `sync.rs` | `SyncEngine`: جلب كل الأقسام الثمانية بالتوازي المنطقي مع حالات لكل قسم، إعادة تسجيل دخول واحدة عند انتهاء الجلسة، إيقاف مبكر عند انقطاع الشبكة. |
 | `secrets.rs` | `SecretStore` + `WindowsSecretStore` (Windows Credential Manager) + `MemorySecretStore` للاختبارات. `Credentials` تُصفَّر من الذاكرة عند الإسقاط (`zeroize`). |
 | `service.rs` | `CitService`: واجهة عالية المستوى (`sign_in`, `sync_last`, `sync_now`, `cached_data`, `startup_state`, `sign_out`, `forget_account`, حفظ/قراءة مفتاح AI). |
@@ -42,6 +46,7 @@
 - `erp-password:{account_id}` — كلمة مرور المنظومة (لإعادة تسجيل الدخول التلقائي).
 - `erp-session:{account_id}` — كوكي جلسة `PHPSESSID`.
 - `ai-api-key:{provider_id}` — مفتاح مزوّد الذكاء الاصطناعي.
+- `pin-hash` — بصمة PHC (Argon2id) لرمز قفل التطبيق الاختياري، وليس الرمز نفسه.
 
 `account_id = "acc_" + أول 16 حرفاً من sha256("cit:" + student_id)` — معرّف غامض وثابت متعدد الحسابات من اليوم الأول.
 
@@ -61,9 +66,9 @@
 | --- | --- |
 | `provider.rs` | `AiClient`: `POST {base}/chat/completions` مع بث SSE و`GET {base}/models`، تحقق صارم من Base URL (HTTPS فقط، ويُسمح بـ http للمضيف المحلي)، تجميع فروق النص كل ~40ms/80 حرفاً، فك ترميز UTF-8 عبر حدود الحزم، وقبول رد JSON عادي إن لم يدعم المزوّد البث. |
 | `settings.rs` | `AiSettings` (تُخزَّن في جدول `settings` تحت `ai.settings`)، و`ToolMode`، و21 إعداد مزوّد جاهزاً (أولها `token-harbor` الافتراضي وآخرها `openai-compatible` للمزوّد المخصّص). |
-| `tools.rs` | `ToolEngine` + `ToolBackend`: 11 أداة قراءة/تحديث/تنقل (واحدة إضافية اختيارية لرسائل التواصل)، وبناء الأشكال المضغوطة (`shape_*`) مع الحسابات في Rust. |
-| `context.rs` | تعليمات النظام، إزالة الهوية المتكررة، بناء سياق مختصر ≤ 28,000 حرف لوضع عدم دعم الأدوات. |
-| `agent.rs` | حلقة الدور: model ⇄ tools حتى 6 جولات، بث الأحداث، تراجع تلقائي لوضع السياق عند رفض المزوّد للأدوات، إلغاء مع حفظ النص الجزئي، وإعادة بناء التاريخ بأمان. |
+| `tools.rs` | `ToolEngine` + `ToolBackend`: 15 أداة قراءة/تحديث/تنقل (منها `get_today_briefing`, `evaluate_absence`, `get_announcements`, `simulate_gpa` + أداة `get_contact_messages` اختيارية = 16)، وبناء الأشكال المضغوطة (`shape_*`) مع الحسابات في Rust. `ToolBackend` يوفّر افتراضياً `screen_context()` و`study_settings()` و`announcements()`. |
+| `context.rs` | تعليمات النظام (مع قائمة الشاشات المتاحة للتنقل بما فيها `announcements`)، إزالة الهوية المتكررة، بناء سياق مختصر ≤ 28,000 حرف لوضع عدم دعم الأدوات. |
+| `agent.rs` | حلقة الدور: model ⇄ tools حتى 6 جولات، بث الأحداث، تراجع تلقائي لوضع السياق عند رفض المزوّد للأدوات، إلغاء مع حفظ النص الجزئي، إعادة بناء التاريخ بأمان، وإرفاق سياق الشاشة الحالية في تعليمات النظام (`append_screen_context`، بحد 600 حرف). |
 | `events.rs` | `AiEvent` المتدفقة للواجهة (يُسلسل بـ `type` camelCase). |
 | `assistant.rs` | `AssistantService`: إعدادات، مفاتيح API، اختبار الاتصال، قوائم الموديلات، المحادثات والرسائل، وتشغيل `run_turn`. |
 | `error.rs` | `AiError` برسائل عربية ورمز `code()`. |
@@ -81,12 +86,15 @@
 
 | الملف | المسؤولية |
 | --- | --- |
-| `lib.rs` | بناء التطبيق: فتح SQLite في `%LOCALAPPDATA%\cit-student-app\cit.db`، إنشاء `CitService` و`AssistantService`، وتسجيل الأوامر. |
-| `state.rs` | `AppState { cit, assistant, sync_lock, active_turn, print_ready }`: قفل مزامنة واحد يمنع تداخل `login`/`sync_now` (حتى عند استدعائه من أداة المساعد)، و`ActiveTurn { id, cancel }` لدور مساعد واحد في كل مرة، و`print_ready` لقناة تزامن نافذة الطباعة المخفية. |
-| `commands.rs` | أوامر IPC الرقيقة + بث الأحداث عبر `AppHandle::emit`. |
-| `backend.rs` | `TauriBackend` ينفّذ `ToolBackend`: `cached_data` من الذاكرة، `sync_now` يبث `sync-event`، و`navigate` يبث حدث `navigate`. |
+| `lib.rs` | بناء التطبيق: فتح SQLite في `%LOCALAPPDATA%\cit-student-app\cit.db`، إنشاء `CitService` و`AssistantService` و`AnnouncementService`، تهيئة القفل إن وُجد PIN، إضافة `single-instance` و`notification` و`autostart`، إنشاء أيقونة علبة النظام (إظهار/تحديث البيانات/خروج)، تشغيل حلقة التذكيرات، وإخفاء النافذة إلى علبة النظام عند الإغلاق إن كانت التذكيرات مفعّلة. |
+| `state.rs` | `AppState { cit, assistant, announcements, sync_lock, announcements_lock, locked, active_turn, print_ready }`: قفل مزامنة واحد يمنع تداخل `login`/`sync_now`، قفل مستقل لمزامنة الإعلانات، `locked` (ذرّي) يرفض أوامر البيانات أثناء قفل PIN، `ActiveTurn { id, cancel }` لدور مساعد واحد في كل مرة، و`print_ready` لقناة تزامن نافذة الطباعة المخفية. |
+| `commands.rs` | أوامر IPC الرقيقة + بث الأحداث عبر `AppHandle::emit`، مع `ensure_unlocked` لحماية أوامر البيانات أثناء القفل. |
+| `backend.rs` | `TauriBackend` ينفّذ `ToolBackend`: `cached_data` من الذاكرة، `sync_now` يبث `sync-event`، `navigate` يبث حدث `navigate`، ويوفّر `screen_context` و`study_settings` و`announcements` (من الذاكرة/المخزن). |
+| `calendar.rs` | تصدير الجدول والامتحانات إلى `.ics` في `Documents\CIT Student` (اسم فريد بلا كتابة فوق الموجود). |
+| `reminders.rs` | التذكيرات والمزامنة الخلفية الاختيارية: حلقة كل 30 ثانية للفحوص المحلية (محاضرة قبل 10 دقائق، امتحان مساء اليوم السابق من 18:00 وصباح الامتحان من 07:00) ومزامنة خلفية كل ساعة للمنظومة والإعلانات مع كشف التغيّر وإشعارات عامة؛ لا يعمل شيء أثناء القفل، ومنع التكرار بمفاتيح تُنظَّف بعد 30 يوماً، وخط أساس صامت عند أول تشغيل. |
+| `security.rs` | قفل PIN الاختياري: تحقق الصيغة (4–8 أرقام)، تجزئة Argon2id بملح عشوائي 32 بايت، تخزين/تحقق/حذف في مخزن النظام (`pin-hash`)، و`SecurityStatus { hasPin, locked }`. |
 | `error.rs` | `AppError { code, message }` موحّد للواجهة (من `CoreError`/`AiError`). |
-| `update.rs` | التحقق من وجود تحديث: طلب HTTPS عام إلى GitHub Releases API (مهلة 10 ثوانٍ، بلا تحويلات، حد 256KB)، مقارنة إصدارات رقمية، و`open_latest_release` يفتح رابط الإصدارات الثابت في المتصفح. |
+| `update.rs` | التحقق من وجود تحديث: طلب HTTPS عام إلى GitHub Releases API (مهلة 10 ثوانٍ، بلا تحويلات، حد 256KB)، مقارنة إصدارات رقمية، و`open_latest_release` يفتح رابط الإصدارات الثابت في المتصفح، و`open_feedback` يفتح رابط الملاحظات الثابت (`FEEDBACK_URL`). |
 | `tauri.conf.json` | النافذة (1280×830، أدنى 960×640)، CSP صارم، أوامر البناء، الأيقونات، وبيانات حزمة NSIS (تثبيت للمستخدم الحالي، لغتا العربية/الإنجليزية، صور المثبّت من `nsis/`، WebView2 bootstrapper مضمّن، منع التخفيض). |
 | `nsis/` | `Arabic.nsh` (رسائل المثبّت العربية مصقولة) و`installer-header.bmp`/`installer-sidebar.bmp` بهوية التطبيق. |
 | `../scripts/package.ps1` | سكربت الإصدار: فحوصات ← بناء LTO/NSIS ← جمع المخرجات في `release\v<version>\` مع `SHA256SUMS.txt`. |
@@ -94,10 +102,15 @@
 
 ### الأوامر
 
-- **الحساب**: `bootstrap` (يعيد `accountId` + `cached` دون شبكة)، `get_cached`، `login(studentId, password)` (يستخدم قفل المزامنة ويبث `sync-event`)، `login_saved(accountId)` (دخول بضغطة واحدة لحساب محفوظ عبر كلمة المرور في مخزن النظام؛ يتحقق من صيغة `acc_` + 16 hex)، `sync_now`، `logout`، `list_accounts`، `forget_account(accountId)`.
-- **المساعد**: `assistant_state` → `{ settings, hasApiKey, presets }`، `assistant_save_settings`، `assistant_save_api_key` / `assistant_delete_api_key` / `assistant_has_api_key` (تعيد `bool` فقط)، `assistant_test_connection`، `assistant_list_models`، `assistant_list_conversations`، `assistant_conversation_messages` (مع فحص ملكية الحساب)، `assistant_rename_conversation`، `assistant_delete_conversation`، `assistant_active_turn`، `assistant_send`، `assistant_cancel`.
+- **الحساب**: `bootstrap` (يعيد `accountId` + `cached` + `locked` دون شبكة)، `get_cached`، `login(studentId, password)` (يستخدم قفل المزامنة ويبث `sync-event`)، `login_saved(accountId)` (دخول بضغطة واحدة لحساب محفوظ عبر كلمة المرور في مخزن النظام؛ يتحقق من صيغة `acc_` + 16 hex)، `sync_now`، `logout`، `list_accounts`، `forget_account(accountId)`.
+- **المساعد**: `assistant_state` → `{ settings, hasApiKey, presets }`، `assistant_save_settings`، `assistant_save_api_key` / `assistant_delete_api_key` / `assistant_has_api_key` (تعيد `bool` فقط)، `assistant_test_connection`، `assistant_list_models`، `assistant_list_conversations`، `assistant_conversation_messages` (مع فحص ملكية الحساب)، `assistant_rename_conversation`، `assistant_delete_conversation`، `assistant_active_turn`، `assistant_send(conversationId, text, screenContext)` (سياق الشاشة اختياري)، `assistant_cancel`.
+- **الإعلانات**: `announcements_cached` → `{ items, lastCheckedAt }`، `announcements_sync` (محمي بقفل الإعلانات)، `announcements_open(id)` (يفتح صفحة الإعلان الرسمية بعد التحقق من المعرّف).
+- **الدراسة**: `study_settings_get` / `study_settings_set` (حد الحرمان)، `absence_report` (تقييم كل مقرر مقابل الحد)، `today_briefing` (ملخص اليوم بتوقيت الجهاز)، `gpa_overview`، `gpa_simulate(selections)`.
+- **التقويم**: `calendar_export(kind)` → `{ kind, path, fileName, events }` (`kind`: `timetable` أو `exams`).
+- **التذكيرات**: `reminders_settings_get` / `reminders_settings_set` (يحفظ ويطبّق التشغيل التلقائي عبر `autostart`)، `reminder_test` (إشعار تجريبي).
+- **القفل (PIN)**: `security_status` → `{ hasPin, locked }`، `security_set_pin(pin, currentPin?)`، `security_clear_pin(pin)`، `security_verify_pin(pin)`، `security_lock`.
 - **PDF**: `export_pdf(section, theme)` → `{ path, fileName, section }`، `print_ready(token)` (يستدعيه مستند الطباعة داخل النافذة المخفية)، `open_exported_file(path)` (يفتح PDF داخل `Documents\CIT Student` فقط بعد التحقق من المسار).
-- **التحديثات**: `check_update` → `{ available, currentVersion, latestVersion, url }` (يُتجاهل أي خطأ في الواجهة)، `open_latest_release` (يفتح رابط الإصدارات الثابت عبر المتصفح الافتراضي).
+- **التحديثات والملاحظات**: `check_update` → `{ available, currentVersion, latestVersion, url }` (يُتجاهل أي خطأ في الواجهة)، `open_latest_release` (يفتح رابط الإصدارات الثابت عبر المتصفح الافتراضي)، `open_feedback` (يفتح رابط الملاحظات الثابت).
 
 ### تصدير PDF (`src-tauri/src/pdf.rs` + `ui/src/lib/components/PrintDoc.svelte`)
 
@@ -116,6 +129,7 @@
 | `sync-event` | `SyncEvent` (بدء/انتهاء قسم، إعادة تسجيل دخول، `finished` مع `SyncReport`). |
 | `assistant-event` | `{ turnId, event: AiEvent }`. |
 | `navigate` | `{ screen, params }` من أداة `navigate`. |
+| `tray-sync` | بلا حمولة؛ من عنصر «تحديث البيانات» في قائمة علبة النظام ليطلب من الواجهة تشغيل المزامنة. |
 
 ### الأمان في الغلاف
 
@@ -126,6 +140,7 @@
 - تحقق من المدخلات في الأوامر: حدود رقم القيد/كلمة المرور/نص الرسالة، مفتاح API سطر واحد ≤ 4096 بايت، وصيغة `account_id` قبل `login_saved`/`forget_account`.
 - `open_exported_file` لا يفتح إلا ملف PDF موجوداً فعلياً (بعد `canonicalize`) داخل `Documents\CIT Student`.
 - صورة الطالب تُعرض كـ `data:` URL من الذاكرة المحلية فقط.
+- أوامر البيانات تتحقق من `ensure_unlocked` أولاً، و`locked` يبدأ مفعّلاً عند الإقلاع إن وُجد PIN في مخزن النظام.
 
 ### ضوابط الأمان
 
@@ -138,24 +153,26 @@
 ## الواجهة (`ui/` — Svelte 5 + TypeScript)
 
 - `src/lib/api.ts`: أغلفة `invoke`/`listen` مطبوعة الأنواع + `ApiError` + وضع معاينة تطويري (`?mock=1`).
-- `src/lib/mock.ts`: backend وهمي **للتطوير فقط** (بيانات مجهّلة مولّدة من `cit-cli dump`) يُستبعد بالكامل من بناء الإنتاج؛ يُستخدم لمعاينة أي شاشة عبر `http://localhost:1420/?mock=1&screen=...&theme=...` (مثلاً عبر Edge بلا واجهة).
-- `src/lib/types.ts`: مرايا TypeScript لكل عقود JSON (camelCase).
-- `src/lib/stores/app.svelte.ts`: الحساب، `CachedData`، المزامنة الحية (`live`, `syncRunning`, `syncError`)، التنقّل، المظهر (`localStorage['cit.theme']`)، إظهار الصورة (`localStorage['cit.showPhoto']`، يُطبَّق عبر `data-photo`)، التحقق من التحديثات (`cit.checkUpdates`، `cit.dismissedUpdate`)، النافذة العائمة للمساعد (`chatOpen` + `expandChat`/`collapseChat`)، التنبيهات، `loginSaved`، و`courseFocus`/`timetableFocus` لطلبات أداة `navigate` (`navigate(screen="chat")` يفتح النافذة العائمة).
-- `src/lib/stores/assistant.svelte.ts`: الإعدادات والمحادثات والخط الزمني (`user | assistant | tool | error`)، وتحويل صفوف التخزين إلى خط زمني (`messagesToTimeline`)، ومخفّض أحداث البث (`handleEvent`).
-- `src/lib/format.ts`: تنسيق التواريخ/الأرقام العربية و`modelDisplayName(id)` لعرض أسماء الموديلات بشكل مقروء (مثل `deepseek-v4.1-flash:free` → «DeepSeek V4.1 Flash (مجاني)»).
-- `src/App.svelte`: الهيكل (شريط جانبي RTL + شريط علوي + محتوى + زر/نافذة المساعد العائمة)؛ عند الإقلاع `bootstrap` ثم مزامنة خلفية إن وُجد حساب، واختصارات لوحة المفاتيح (`Alt` + `1`…`8` للشاشات، `Esc` لإغلاق نافذة المساعد).
-- الشاشات: `Login` (مع حسابات محفوظة قابلة للضغط للدخول الفوري), `Dashboard`, `Timetable` (الأيام عموداً يميناً والأوقات صفاً علوياً), `Exams`, `Courses` (قائمة/تفاصيل + تبويبات محاضرات/حضور/أعمال الفصل + تركيز المقرر من المساعد)، `Transcript`, `Plan` (تصفية الكل/متاح/غير متاح/منجز + حالات عربية + متطلب سابق للمقررات المغلقة), `Contact`, `Result`, `Assistant` (يدعم وضعاً كاملاً ووضعاً مدمجاً للنافذة العائمة مع قائمة محادثات منسدلة), `AssistantWidget` (الزر العائم أسفل يسار الشاشة + النافذة الصغيرة **القابلة للتحجيم** من الأعلى/اليمين/الزاوية عبر Pointer Events مع حفظ الحجم في `localStorage['cit.chatSize']`), `Settings` (الحساب، المظهر + إظهار الصورة، المساعد بمُحدِّد مزوّد ومُنتقي موديل بالأسماء المعروضة، الخصوصية), `PrintDoc` + `PdfResultDialog` (مستند الطباعة ونافذة نجاح التصدير).
-- `Topbar.svelte`: زر «حفظ PDF» بجانب عنوان الشاشة للشاشات المدعومة (حالة تحميل أثناء الإنشاء)، وزر «إصدار جديد» عند توفّر تحديث (فتح صفحة التنزيل أو الإخفاء).
+- `src/lib/mock.ts`: backend وهمي **للتطوير فقط** (بيانات مجهّلة مولّدة من `cit-cli dump`) يُستبعد بالكامل من بناء الإنتاج؛ يُستخدم لمعاينة أي شاشة عبر `http://localhost:1420/?mock=1&screen=...&theme=...` (مثلاً عبر Edge بلا واجهة)، ويدعم `&lock=1` (بدء مقفل) و`&pin=1` (PIN مضبوط بلا قفل) ويشمل أوامر 1.2.0 كلها (الإعلانات، الحرمان، اليوم، المعدل، التقويم، التذكيرات، القفل، الملاحظات).
+- `src/lib/types.ts`: مرايا TypeScript لكل عقود JSON (camelCase)، بما فيها أنواع 1.2.0 (`Announcement`, `AbsenceReport`, `TodayBriefing`, `GpaOverview`, `GpaSimulation`, `RemindersSettings`, `SecurityStatus`, `CalendarExportResult`).
+- `src/lib/stores/app.svelte.ts`: الحساب، `CachedData`، المزامنة الحية (`live`, `syncRunning`, `syncError`)، التنقّل (بما فيه شاشة `announcements`)، المظهر (`localStorage['cit.theme']`)، إظهار الصورة (`localStorage['cit.showPhoto']`، يُطبَّق عبر `data-photo`)، التحقق من التحديثات (`cit.checkUpdates`، `cit.dismissedUpdate`)، النافذة العائمة للمساعد (`chatOpen` + `expandChat`/`collapseChat`)، التنبيهات، `loginSaved`، و`courseFocus`/`timetableFocus` لطلبات أداة `navigate` (`navigate(screen="chat")` يفتح النافذة العائمة)، إعدادات الدراسة وحد الحرمان وتقرير الغياب، الإعلانات ومزامنتها، ملخص اليوم، المعدل والمحاكاة، إعدادات التذكيرات، حالة القفل وPIN (`locked`, `hasPin`, `screenContext()`)، البحث السريع، وتصدير التقويم.
+- `src/lib/search.ts`: فهرسة وبحث محلي نقي (شاشات، مقررات، إعلانات، إجراءات) مع تطبيع عربي وتصنيفات عربية، بلا أي طلب شبكة.
+- `src/lib/stores/assistant.svelte.ts`: الإعدادات والمحادثات والخط الزمني (`user | assistant | tool | error`)، وتحويل صفوف التخزين إلى خط زمني (`messagesToTimeline`)، ومخفّض أحداث البث (`handleEvent`)، وإرسال `screenContext` مع الرسالة.
+- `src/lib/format.ts`: تنسيق التواريخ/الأرقام العربية و`modelDisplayName(id)` لعرض أسماء الموديلات بشكل مقروء (مثل `deepseek-v4.1-flash:free` → «DeepSeek V4.1 Flash (مجاني)»)، وتسميات الأدوات `TOOL_LABELS` ومستويات الحرمان `ABSENCE_LEVEL_LABELS` وتنسيق تاريخ الإعلانات.
+- `src/App.svelte`: الهيكل (شريط جانبي RTL + شريط علوي + محتوى + زر/نافذة المساعد العائمة)؛ عند الإقلاع `bootstrap` ثم مزامنة خلفية إن وُجد حساب، وشاشة `LockScreen` قبل الدخول/الهيكل عند القفل، وتركيب `QuickSearch`/`CalendarDialog`، واختصارات لوحة المفاتيح (`Alt` + `1`…`9` للشاشات، `Ctrl+K` للبحث السريع، `Esc` لإغلاق البحث أو نافذة المساعد).
+- الشاشات: `Login` (مع حسابات محفوظة قابلة للضغط للدخول الفوري), `Dashboard` (شريط «اليوم»، بطاقة الغياب والحرمان، بطاقة آخر إعلانين بعد الدخول), `Timetable` (الأيام عموداً يميناً والأوقات صفاً علوياً + تصدير `.ics`), `Exams` (+ تصدير `.ics`), `Courses` (قائمة/تفاصيل + تبويبات محاضرات/حضور/أعمال الفصل + تركيز المقرر من المساعد + حالة الحرمان والساعات المتبقية وشارة الحد)، `Transcript` (مع `GpaTools`: رسم SVG للمعدل وحاسبة «ماذا لو»), `Plan` (تصفية الكل/متاح/غير متاح/منجز + حالات عربية + متطلب سابق للمقررات المغلقة), `Contact`, `Result`, `Announcements` (بحث وتصنيف وتفاصيل كاملة ومزامنة ونسخة دون إنترنت), `Assistant` (يدعم وضعاً كاملاً ووضعاً مدمجاً للنافذة العائمة مع قائمة محادثات منسدلة), `AssistantWidget` (الزر العائم أسفل يسار الشاشة + النافذة الصغيرة **القابلة للتحجيم** من الأعلى/اليمين/الزاوية عبر Pointer Events مع حفظ الحجم في `localStorage['cit.chatSize']`), `Settings` (الحساب، المظهر + إظهار الصورة، المساعد بمُحدِّد مزوّد ومُنتقي موديل بالأسماء المعروضة، الدراسة وحد الحرمان، التذكيرات والتشغيل التلقائي، قفل PIN، زر الملاحظات، الخصوصية، الاختصارات), `LockScreen` (لوحة أرقام للقفل), `QuickSearch` (لوحة `Ctrl+K`), `CalendarDialog` (نتيجة تصدير `.ics`), `PrintDoc` + `PdfResultDialog` (مستند الطباعة ونافذة نجاح التصدير).
+- `Topbar.svelte`: زر البحث السريع (بديل `Ctrl+K`)، وزر «حفظ PDF» للشاشات المدعومة (حالة تحميل أثناء الإنشاء)، وزر تصدير `.ics` في شاشتي الجدول والامتحانات، وزر «إصدار جديد» عند توفّر تحديث (فتح صفحة التنزيل أو الإخفاء).
 - الحركات: انتقال `view-in` خفيف عند تغيير الشاشة (عبر `{#key app.screen}`)، `pop-in` للنافذة العائمة، حركة بطاقات المؤشرات عند المرور، واحترام `prefers-reduced-motion`.
 - الأمان في العرض: `renderMarkdown` يهرّب HTML أولاً ثم يبني Markdown محدوداً (لا روابط قابلة للنقر)، ولا تُستخدم أي موارد خارجية؛ خط Tajawal والأيقونات محلية.
 - كل الشاشات تعمل بوضعين فاتح/داكن (متغيّرات CSS في `app.css`: `--hero-*` للبطاقات المميزة، `--side-*` للشريط الجانبي، `--login-*`، `--toast-*`)؛ الوضع الفاتح فاتح بالكامل (شريط جانبي فاتح وبطاقات دافئة) والداكن رمادي داكن بهوية برتقالية.
 
 ## تدفق فتح التطبيق
 
-1. `app.init()`: يستمع لأحداث `sync-event`/`assistant-event`/`navigate` ثم ينادي `bootstrap()` (قراءة `startup_state()` من SQLite دون شبكة) ويعرض البيانات المحفوظة فوراً.
-2. إن وُجد حساب محفوظ: `assistant.init()` (إعدادات المساعد + المحادثات) ثم `syncNow()` في الخلفية مع بث `SyncEvent` لتحديث الأقسام شيئاً فشيئاً.
+1. `app.init()`: يستمع لأحداث `sync-event`/`assistant-event`/`navigate`/`tray-sync` ثم ينادي `bootstrap()` (قراءة `startup_state()` من SQLite دون شبكة، مع `locked`)؛ إن كان التطبيق مقفلاً يُعرض `LockScreen` وحده حتى إدخال PIN الصحيح.
+2. بعد فتح القفل (أو إن لم يكن هناك PIN): يعرض البيانات المحفوظة فوراً (مع الإعلانات المخزّنة)، وإن وُجد حساب محفوظ يُشغّل `assistant.init()` و`syncNow()` في الخلفية مع بث `SyncEvent`، وتُحدَّث الإعلانات في الخلفية أيضاً.
 3. عند `finished`: تُحدَّث `CachedData` من قاعدة البيانات؛ وعند الفشل (دون إنترنت) تبقى البيانات المعروضة مع مؤشر "آخر تحديث" وحالة كل قسم في الشريط الجانبي/الإعدادات.
-4. إن لم يوجد حساب محفوظ: شاشة الدخول + قائمة الحسابات المحفوظة على الجهاز.
+4. إن لم يوجد حساب محفوظ: شاشة الدخول + قائمة الحسابات المحفوظة على الجهاز (بطاقات الإعلانات والغياب لا تظهر قبل الدخول).
+5. حلقة التذكيرات الخلفية (في Rust) تعمل كل 30 ثانية إن فُعّلت: مزامنة خلفية كل ساعة عند الحاجة، ثم فحوص المحاضرات والامتحانات المحلية، ولا تفعل شيئاً أثناء القفل.
 
 ## قرارات تصميمية
 

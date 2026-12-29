@@ -32,8 +32,26 @@
 
 - `dashboard.html`, `timetable.html`, `exams.html`, `courses.html`, `transcript.html`, `plan.html`, `contact.html`, `login.html`.
 - حالات حدّية مكتوبة يدوياً: `exams-unpublished.html`, `exams-empty.html`, `plan-items.html`, `contact-messages.html`, `result.html`.
+- اختبارات الإعلانات تستخدم صفحات HTML مصغّرة داخل `crates/cit-core/tests/announcements.rs` تحاكي
+  بنية الصفحة الرئيسية وصفحة التفاصيل (بما فيها البطاقات المشوّهة والروابط الخارجية والصفحات
+  الضخمة) عبر خادم wiremock محلي.
 
 لا تُجرَ اختبارات حية ضد المنظومة في `cargo test`؛ الاختبارات الحية يدوية عبر `cit-cli login`.
+
+## موقع الكلية العام — الإعلانات (`https://cit.edu.ly`)
+
+قراءة عامة مجهولة تماماً (بلا تسجيل دخول ولا كوكيز)، منفصلة عن عميل المنظومة:
+
+- `GET /` (الصفحة الرئيسية) → قسم `#announcements-scroll` يحتوي بطاقات `.announcement-card`، وكل
+  بطاقة: التصنيف في `.announcement-tag span`، العنوان في `h3`، المقتطف في `p`، ورابط «اقرأ
+  المزيد» `a.read-more-btn` بإلى `sitepages/announcement.php?id=N` (يُستخرج المعرّف الرقمي فقط).
+- `GET /sitepages/announcement.php?id=N` → صفحة التفاصيل: `.announcement-details-card`، العنوان في
+  `.announcement-details-heading`، التصنيف في `.announcement-category`، التاريخ في
+  `.announcement-date` بصيغة `dd/mm/yyyy`، والمحتوى في `.announcement-details-content-inner`.
+- المحلّل يرفض الروابط غير المطابقة لمسار تفاصيل الإعلان على الموقع الرسمي، ولا يعرض الصور (نصوص
+  فقط)، وحد الصفحة 2 ميجابايت، ولا تُتبع التحويلات.
+- المزامنة تجلب الصفحة الرئيسية ثم تفاصيل الإعلانات التي لم تُحفظ بعد فقط، وتحتفظ محلياً بآخر
+  60 إعلاناً وتعمل دون إنترنت من النسخة المحفوظة.
 
 ## ملاحظات فنية
 

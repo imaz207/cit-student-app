@@ -249,7 +249,7 @@ class AssistantStore {
     this.timeline = [];
   }
 
-  async send(text: string): Promise<void> {
+  async send(text: string, screenContext?: string): Promise<void> {
     const content = text.trim();
     if (!content || this.streaming) return;
 
@@ -265,7 +265,7 @@ class AssistantStore {
     this.stopping = false;
 
     try {
-      await api.assistantSend(this.currentId, content);
+      await api.assistantSend(this.currentId, content, screenContext);
     } catch (e) {
       const err = toApiError(e);
       const idx = this.#lastIndex();

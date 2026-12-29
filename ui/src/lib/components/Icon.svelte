@@ -110,6 +110,10 @@
     <path d="M6 9V3h12v6" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="7" rx="1.5" />
   {:else if name === 'download'}
     <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M4 20h16" />
+  {:else if name === 'megaphone'}
+    <path d="M3 10v4h3l5 4V6l-5 4H3z" /><path d="M14 8.5a4 4 0 0 1 0 7" /><path d="M17 5a8 8 0 0 1 0 14" />
+  {:else if name === 'bell'}
+    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" />
   {:else}
     <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16h.01" />
   {/if}

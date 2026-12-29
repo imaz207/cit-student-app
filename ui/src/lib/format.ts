@@ -295,10 +295,33 @@ export const TOOL_LABELS: Record<string, string> = {
   get_coursework: 'أعمال الفصل',
   get_transcript: 'كشف الدرجات',
   get_plan: 'الخطة الدراسية',
+  get_today_briefing: 'ملخص اليوم',
+  evaluate_absence: 'تقييم الحرمان',
+  get_announcements: 'إعلانات الكلية',
+  simulate_gpa: 'حساب المعدل المتوقع',
   get_contact_messages: 'رسائل التواصل',
   sync_now: 'تحديث البيانات من المنظومة',
   navigate: 'فتح شاشة',
 };
+
+/** Arabic label for an absence level (as emitted by cit-core). */
+export const ABSENCE_LEVEL_LABELS: Record<string, string> = {
+  safe: 'آمن',
+  near: 'قريب من الحد',
+  deprived: 'محروم',
+  unknown: 'غير معروف',
+};
+
+/** Format a website date (`dd/mm/yyyy`) or ISO date for announcement cards. */
+export function formatAnnouncementDate(
+  dateText: string | null | undefined,
+  publishedAt: string | null | undefined,
+): string {
+  const portal = formatPortalDate(dateText);
+  if (portal) return portal;
+  if (publishedAt) return formatIsoDate(publishedAt);
+  return (dateText ?? '').trim();
+}
 
 const MODEL_WORDS: Record<string, string> = {
   gpt: 'GPT',
