@@ -24,7 +24,7 @@ use zeroize::Zeroize;
 use crate::error::AiError;
 use crate::events::AiEvent;
 
-const USER_AGENT: &str = "CIT-Student-App/0.1 (Windows)";
+const USER_AGENT: &str = concat!("CIT-Student-App/", env!("CARGO_PKG_VERSION"), " (Windows)");
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Max time to wait for response headers.
 const HEADERS_TIMEOUT: Duration = Duration::from_secs(90);

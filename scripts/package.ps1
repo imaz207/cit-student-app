@@ -1,44 +1,27 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Builds the CIT Student release (Windows x64), creates the NSIS installer,
-  optionally signs every binary with Authenticode, and collects the release
-  artifacts (installer + portable exe + SHA256SUMS.txt) in release\v<version>.
+  Builds the CIT Student release (Windows x64), creates the NSIS installer, and
+  collects the distribution artifacts (installer + portable exe + SHA256SUMS.txt)
+  in release\v<version>.
 
 .DESCRIPTION
-  Run from anywhere:
+  Run from anywhere in the repository:
 
       powershell -ExecutionPolicy Bypass -File scripts\package.ps1
 
-  Checks (svelte-check, cargo test, clippy) run first. Use -SkipChecks to skip them.
-
-  Code signing is optional. To sign, install your code-signing certificate
-  (with its private key) in Cert:\CurrentUser\My and pass its SHA-1 thumbprint,
-  either with -CertThumbprint or the CIT_SIGN_THUMBPRINT environment variable:
-
-      $env:CIT_SIGN_THUMBPRINT = "A1B2C3..."
-      powershell -ExecutionPolicy Bypass -File scripts\package.ps1
-
-  signtool.exe (Windows SDK Signing Tools) is required for signing.
+  Checks (svelte-check, cargo test, clippy) run first. Releases are unsigned by
+  project decision; Windows SmartScreen may warn on first run.
 
 .PARAMETER SkipChecks
   Skip svelte-check, cargo test and clippy (faster local packaging).
-
-.PARAMETER CertThumbprint
-  SHA-1 thumbprint of the Authenticode certificate in Cert:\CurrentUser\My.
-  Defaults to the CIT_SIGN_THUMBPRINT environment variable.
-
-.PARAMETER TimestampUrl
-  RFC 3161 timestamp server used while signing.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -SkipChecks
 #>
 [CmdletBinding()]
 param(
-    [switch]$SkipChecks,
-    [string]$CertThumbprint = $env:CIT_SIGN_THUMBPRINT,
-    [string]$TimestampUrl = "http://timestamp.digicert.com"
+    [switch]$SkipChecks
 )
 
 $ErrorActionPreference = 'Stop'
@@ -95,79 +78,9 @@ if (-not $SkipChecks) {
     Write-Host 'Skipping checks (-SkipChecks).' -ForegroundColor Yellow
 }
 
-# ------------------------------------------------------- optional signing
-$thumb = ''
-$signing = $false
-if ($CertThumbprint) {
-    $thumb = ($CertThumbprint -replace '\s', '').ToUpperInvariant()
-    Write-Step "Code signing certificate $thumb"
-    $cert = Get-ChildItem 'Cert:\CurrentUser\My' |
-        Where-Object { $_.Thumbprint -eq $thumb } |
-        Select-Object -First 1
-    if (-not $cert) {
-        Stop-Packaging "Certificate $thumb was not found in Cert:\CurrentUser\My (current user's personal store)."
-    }
-    if (-not $cert.HasPrivateKey) {
-        Stop-Packaging "Certificate $thumb has no private key and cannot sign."
-    }
-    $signtoolCmd = Get-Command 'signtool.exe' -ErrorAction SilentlyContinue
-    if ($signtoolCmd) {
-        $signtoolPath = $signtoolCmd.Source
-    } else {
-        $signtoolPath = $null
-        $kitsRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-        if (Test-Path -LiteralPath $kitsRoot) {
-            $candidate = Get-ChildItem -LiteralPath $kitsRoot -Recurse -Filter 'signtool.exe' -ErrorAction SilentlyContinue |
-                Where-Object { $_.FullName -match '\\x64\\' } |
-                Sort-Object FullName -Descending |
-                Select-Object -First 1
-            if ($candidate) {
-                $signtoolPath = $candidate.FullName
-                $env:PATH = "$($candidate.Directory.FullName);$env:PATH"
-            }
-        }
-    }
-    if (-not $signtoolPath) {
-        Stop-Packaging 'signtool.exe was not found. Install the Windows SDK Signing Tools (or add signtool.exe to PATH) and retry.'
-    }
-    Write-Host "  Subject:  $($cert.Subject)"
-    Write-Host "  Expires:  $($cert.NotAfter)"
-    Write-Host "  signtool: $signtoolPath"
-    Write-Host "  Timestamp: $TimestampUrl"
-    $signing = $true
-} else {
-    Write-Host 'Code signing: skipped (project releases are unsigned; pass -CertThumbprint only if you ever want to sign).' -ForegroundColor Yellow
-}
-
 # ---------------------------------------------------------- release build
-$buildArgs = @('build')
-$overridePath = $null
-if ($signing) {
-    # Passed as a temporary --config patch so tauri.conf.json itself never
-    # contains certificate details.
-    $override = @{
-        bundle = @{
-            windows = @{
-                certificateThumbprint = $thumb
-                digestAlgorithm       = 'sha256'
-                timestampUrl          = $TimestampUrl
-                tsp                   = $true
-            }
-        }
-    } | ConvertTo-Json -Depth 6
-    $overridePath = Join-Path $env:TEMP ("cit-signing-" + [guid]::NewGuid().ToString('N') + '.json')
-    [IO.File]::WriteAllText($overridePath, $override, (New-Object Text.UTF8Encoding($false)))
-    $buildArgs += @('--config', $overridePath)
-}
-
 Write-Step 'Building the release binary and NSIS installer (LTO; may take several minutes)'
-try {
-    Invoke-Checked { & npm --prefix ui run tauri -- @buildArgs } 'tauri build'
-} finally {
-    if ($overridePath -and (Test-Path -LiteralPath $overridePath)) {
-        Remove-Item -LiteralPath $overridePath -Force -ErrorAction SilentlyContinue
-    }
-}
+Invoke-Checked { npm --prefix ui run tauri -- build } 'tauri build'
 
 # ------------------------------------------------------------- artifacts
 $releaseExe = Join-Path $root 'target\release\cit-student-app.exe'
@@ -197,18 +110,14 @@ $portableOut = Join-Path $outDir $portableName
 Copy-Item -LiteralPath $installer.FullName -Destination $installerOut -Force
 Copy-Item -LiteralPath $releaseExe -Destination $portableOut -Force
 
-Write-Step 'Collecting artifacts, hashes and signature status'
+Write-Step 'Collecting artifacts and SHA-256 checksums'
 $sumLines = @()
-$signatureBroken = $false
 foreach ($file in @($installerOut, $portableOut)) {
     $item = Get-Item -LiteralPath $file
     $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
     $sumLines += "$hash  $($item.Name)"
-    $sig = Get-AuthenticodeSignature -LiteralPath $file
-    $status = [string]$sig.Status
-    if ($signing -and $status -ne 'Valid') { $signatureBroken = $true }
     $sizeMb = [math]::Round($item.Length / 1MB, 2)
-    Write-Host ("  {0}  ({1} MB, signature: {2})" -f $item.Name, $sizeMb, $status)
+    Write-Host ("  {0}  ({1} MB)" -f $item.Name, $sizeMb)
     Write-Host ("    sha256: {0}" -f $hash)
 }
 
@@ -225,10 +134,4 @@ Write-Host "Release artifacts are in: $outDir" -ForegroundColor Green
 Write-Host "  - $installerName  ->  release\v$version\"
 Write-Host "  - $portableName"
 Write-Host "  - SHA256SUMS.txt"
-
-if ($signatureBroken) {
-    Stop-Packaging 'Signing was requested but at least one artifact is not validly signed (see status above).'
-}
-if (-not $signing) {
-    Write-Host 'Note: the installer is unsigned (project decision) - Windows SmartScreen may warn on first run.' -ForegroundColor DarkYellow
-}
+Write-Host 'Note: the installer is unsigned (project decision) - Windows SmartScreen may warn on first run.' -ForegroundColor DarkYellow

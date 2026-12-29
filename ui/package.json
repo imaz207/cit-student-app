@@ -2,6 +2,12 @@
   "name": "cit-student-ui",
   "private": true,
   "version": "1.1.0",
+  "description": "Arabic RTL frontend for the CIT Student desktop app (Svelte 5 + TypeScript).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/imaz207/cit-student-app.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

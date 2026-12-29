@@ -3,6 +3,7 @@ name = "cit-student-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "CIT Student desktop app: portal data, offline cache and AI assistant (Tauri 2 + Svelte 5)."
 
 [lib]

@@ -27,7 +27,7 @@ pub const CONTACT_PATH: &str = "/resultab/contact.php";
 pub const RESULT_PATH: &str = "/resultab/result.php";
 pub const LOGOUT_PATH: &str = "/resultab/logout.php";
 
-const USER_AGENT: &str = "CIT-Student-App/0.1 (Windows)";
+const USER_AGENT: &str = concat!("CIT-Student-App/", env!("CARGO_PKG_VERSION"), " (Windows)");
 
 /// Hard caps on what we are willing to read from the portal (defence against
 /// a misbehaving or compromised server exhausting memory).

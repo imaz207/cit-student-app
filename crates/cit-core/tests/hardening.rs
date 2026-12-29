@@ -1,4 +1,4 @@
-//! Phase 4 hardening tests: base URL validation, cookie sanitisation and
+//! Hardening tests: base URL validation, cookie sanitisation and
 //! response size / content-type limits.
 
 use std::time::Duration;

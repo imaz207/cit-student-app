@@ -3,6 +3,7 @@ name = "cit-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Core library for the CIT Student app: HTTP client, parsers, storage and sync for the CIT Misrata student portal."
 
 [dependencies]

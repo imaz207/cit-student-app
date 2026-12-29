@@ -3,6 +3,7 @@ name = "cit-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Developer CLI to smoke-test cit-core and cit-ai without the GUI."
 
 [[bin]]

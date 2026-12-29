@@ -3,6 +3,7 @@ name = "cit-ai"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "AI assistant core for the CIT Student app: OpenAI-compatible providers, tool calling, context building and chat storage."
 
 [dependencies]
