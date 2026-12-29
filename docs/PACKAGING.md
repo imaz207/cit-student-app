@@ -9,8 +9,8 @@
 
 | الملف | الوصف |
 | --- | --- |
-| `CIT Student_1.0.0_x64-setup.exe` | مثبّت NSIS (للمستخدم الحالي، بلا حاجة لصلاحيات مدير) |
-| `CIT Student_1.0.0_x64-portable.exe` | النسخة المحمولة (نفس الملف التنفيذي مع الواجهة المضمّنة، بلا تثبيت) |
+| `CIT-Student_1.0.0_x64-setup.exe` | مثبّت NSIS (للمستخدم الحالي، بلا حاجة لصلاحيات مدير) |
+| `CIT-Student_1.0.0_x64-portable.exe` | النسخة المحمولة (نفس الملف التنفيذي مع الواجهة المضمّنة، بلا تثبيت) |
 | `SHA256SUMS.txt` | بصمات SHA-256 للملفين |
 
 نسخة Tauri الخام تبقى أيضاً في `target\release\` و`target\release\bundle\nsis\`.
@@ -112,8 +112,8 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -SkipChecks `
 التحقق اليدوي لاحقاً:
 
 ```powershell
-Get-AuthenticodeSignature "release\v1.0.0\CIT Student_1.0.0_x64-setup.exe" | Format-List Status, SignerCertificate, TimeStamperCertificate
-Get-FileHash "release\v1.0.0\CIT Student_1.0.0_x64-setup.exe" -Algorithm SHA256
+Get-AuthenticodeSignature "release\v1.0.0\CIT-Student_1.0.0_x64-setup.exe" | Format-List Status, SignerCertificate, TimeStamperCertificate
+Get-FileHash "release\v1.0.0\CIT-Student_1.0.0_x64-setup.exe" -Algorithm SHA256
 ```
 
 ## النشر
@@ -136,8 +136,8 @@ git tag v1.0.0
 git push origin master --tags
 
 gh release create v1.0.0 `
-  "release\v1.0.0\CIT Student_1.0.0_x64-setup.exe" `
-  "release\v1.0.0\CIT Student_1.0.0_x64-portable.exe" `
+  "release\v1.0.0\CIT-Student_1.0.0_x64-setup.exe" `
+  "release\v1.0.0\CIT-Student_1.0.0_x64-portable.exe" `
   "release\v1.0.0\SHA256SUMS.txt" `
   --title "CIT Student 1.0.0" `
   --notes-file CHANGELOG.md
@@ -147,7 +147,7 @@ gh release create v1.0.0 `
 `SHA256SUMS.txt` بجانبها ليتحقق الطالب من سلامة التنزيل:
 
 ```powershell
-Get-FileHash ".\CIT Student_1.0.0_x64-setup.exe" -Algorithm SHA256
+Get-FileHash ".\CIT-Student_1.0.0_x64-setup.exe" -Algorithm SHA256
 ```
 
 ## اختبار دخان للمثبّت
@@ -156,7 +156,7 @@ Get-FileHash ".\CIT Student_1.0.0_x64-setup.exe" -Algorithm SHA256
 
 ```powershell
 # تثبيت صامت
-Start-Process -FilePath "release\v1.0.0\CIT Student_1.0.0_x64-setup.exe" -ArgumentList "/S" -Wait
+Start-Process -FilePath "release\v1.0.0\CIT-Student_1.0.0_x64-setup.exe" -ArgumentList "/S" -Wait
 # التحقق من الملفات المثبتة (راجع المسار أدناه)
 Get-ChildItem "$env:LOCALAPPDATA\CIT Student" -ErrorAction SilentlyContinue
 

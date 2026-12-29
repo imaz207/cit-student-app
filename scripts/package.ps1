@@ -188,8 +188,11 @@ if (Test-Path -LiteralPath $outDir) {
 }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-$installerOut = Join-Path $outDir $installer.Name
-$portableName = "CIT Student_${version}_x64-portable.exe"
+# Artifact names use hyphens (no spaces) so download URLs and GitHub release
+# assets stay clean.
+$installerName = "CIT-Student_${version}_x64-setup.exe"
+$installerOut = Join-Path $outDir $installerName
+$portableName = "CIT-Student_${version}_x64-portable.exe"
 $portableOut = Join-Path $outDir $portableName
 Copy-Item -LiteralPath $installer.FullName -Destination $installerOut -Force
 Copy-Item -LiteralPath $releaseExe -Destination $portableOut -Force
@@ -219,7 +222,7 @@ if ($exeVersion.FileVersion -and ($exeVersion.FileVersion -notlike "$version*"))
 
 Write-Host ""
 Write-Host "Release artifacts are in: $outDir" -ForegroundColor Green
-Write-Host "  - $($installer.Name)  ->  release\v$version\"
+Write-Host "  - $installerName  ->  release\v$version\"
 Write-Host "  - $portableName"
 Write-Host "  - SHA256SUMS.txt"
 
