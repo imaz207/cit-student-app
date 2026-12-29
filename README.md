@@ -29,7 +29,7 @@
 | م2 | `cit-ai`: مزوّد OpenAI-compatible، بث SSE، الأدوات، حلقة الوكيل، السياق والخصوصية، تخزين المحادثات | مكتملة ومختبرة |
 | م3 | `src-tauri` (Tauri 2) + واجهة Svelte 5 + المساعد | مكتملة — مختبرة على المنظومة الحية وعلى Token Harbor الحقيقي |
 | م4 | تقوية أمنية (حدود الاستجابات، تحقق المدخلات، تصفير الأسرار، CSP/Prototype) | مكتملة — [docs/SECURITY.md](docs/SECURITY.md) |
-| م5 | حزمة NSIS وتوقيع/نشر | لاحقاً (لم تبدأ) |
+| م5 | حزمة NSIS (عربية/إنجليزية بهوية التطبيق) + تجميع الإصدار + فحص التوقيع + توثيق التوقيع/النشر | مكتملة — المثبّت مبني ومختبر؛ التوقيع الرقمي جاهز ويحتاج شهادة، والنشر موثّق في [docs/PACKAGING.md](docs/PACKAGING.md) |
 | م6 | تحسينات إضافية | لاحقاً |
 
 ## بنية المستودع
@@ -44,6 +44,9 @@ tests/
 docs/         معمارية، خريطة الموقع، تصميم المساعد
 ui/           واجهة Svelte 5 + TypeScript + خطوط Tajawal محلية (Vite)
 src-tauri/    غلاف Tauri 2: أوامر Rust رقيقة + أحداث بث + أيقونات التطبيق
+  nsis/       نصوص وصور المثبّت (رسائل عربية مصقولة + ترويسة/شريط جانبي)
+scripts/      package.ps1: بناء الإصدار + التوقيع الاختياري + جمع المخرجات
+release/      (محلي، غير متعقَّب) حزمة الإصدار: المثبّت + النسخة المحمولة + SHA256SUMS.txt
 ```
 
 ## البناء والاختبار
@@ -77,7 +80,19 @@ npm run tauri -- build --debug --no-bundle
 
 # حزمة الإصدار الكاملة (مثبّت NSIS في target/release/bundle/nsis)
 npm run tauri -- build
+
+# أو الطريقة الموصى بها: فحوصات + اختبارات + clippy ثم البناء وجمع المخرجات
+# في release\v1.0.0 (المثبّت + النسخة المحمولة + SHA256SUMS.txt)
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1
+
+# توقيع اختياري (شهادة في Cert:\CurrentUser\My و signtool من Windows SDK)
+$env:CIT_SIGN_THUMBPRINT = "<SHA-1 thumbprint>"
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -SkipChecks
 ```
+
+تفاصيل المثبّت (NSIS، تثبيت للمستخدم الحالي بلا صلاحيات مدير، عربي/إنجليزي حسب لغة النظام،
+WebView2 bootstrapper مضمّن)، والتوقيع الرقمي، والنشر، واختبار الحزمة:
+[docs/PACKAGING.md](docs/PACKAGING.md).
 
 - `npm run tauri` ينتقل تلقائياً إلى جذر المستودع لأن `src-tauri/` موجود هناك، وينفّذ
   `beforeDevCommand`/`beforeBuildCommand` من `src-tauri` (لذلك `npm --prefix ../ui ...`).

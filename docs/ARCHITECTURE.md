@@ -86,7 +86,9 @@
 | `commands.rs` | أوامر IPC الرقيقة + بث الأحداث عبر `AppHandle::emit`. |
 | `backend.rs` | `TauriBackend` ينفّذ `ToolBackend`: `cached_data` من الذاكرة، `sync_now` يبث `sync-event`، و`navigate` يبث حدث `navigate`. |
 | `error.rs` | `AppError { code, message }` موحّد للواجهة (من `CoreError`/`AiError`). |
-| `tauri.conf.json` | النافذة (1280×830، أدنى 960×640)، CSP صارم، أوامر البناء، الأيقونات، وحزمة NSIS. |
+| `tauri.conf.json` | النافذة (1280×830، أدنى 960×640)، CSP صارم، أوامر البناء، الأيقونات، وبيانات حزمة NSIS (تثبيت للمستخدم الحالي، لغتا العربية/الإنجليزية، صور المثبّت من `nsis/`، WebView2 bootstrapper مضمّن، منع التخفيض). |
+| `nsis/` | `Arabic.nsh` (رسائل المثبّت العربية مصقولة) و`installer-header.bmp`/`installer-sidebar.bmp` بهوية التطبيق. |
+| `../scripts/package.ps1` | سكربت الإصدار: فحوصات ← بناء LTO/NSIS ← توقيع اختياري ← جمع المخرجات في `release\v<version>\` مع `SHA256SUMS.txt`. |
 | `capabilities/default.json` | صلاحية النافذة الرئيسية (`core:default` فقط). |
 
 ### الأوامر

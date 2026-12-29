@@ -13,6 +13,9 @@ src-tauri/gen/
 # Local preview screenshots (may contain personal data)
 /screenshots/
 
+# Packaged release artifacts (installer, checksums)
+/release/
+
 # Local data / secrets
 *.db
 *.db-shm
