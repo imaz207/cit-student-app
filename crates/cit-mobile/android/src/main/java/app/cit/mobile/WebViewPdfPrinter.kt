@@ -35,9 +35,13 @@ object WebViewPdfPrinter {
         } else {
             PrintAttributes.MediaSize.ISO_A4
         }
+        // Keep the resolution at 72 dpi (PDF points): Android's WebView print
+        // adapter subtracts the margin values from the page size in "dots",
+        // so a higher dpi here inflates the margins and shrinks the printable
+        // layout width (e.g. 300 dpi made 0.38in margins 114pt wide).
         val attributes = PrintAttributes.Builder()
             .setMediaSize(media)
-            .setResolution(PrintAttributes.Resolution("cit", "cit", 300, 300))
+            .setResolution(PrintAttributes.Resolution("cit", "cit", 72, 72))
             .setMinMargins(PrintAttributes.Margins(380, 380, 380, 480))
             .build()
         val adapter = webView.createPrintDocumentAdapter("CIT Student")

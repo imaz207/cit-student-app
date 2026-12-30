@@ -2,8 +2,6 @@ use serde::{Deserialize, Serialize};
 
 /// Key used in the `settings` table of SQLite.
 pub const SETTINGS_KEY: &str = "ai.settings";
-/// Default provider preset id.
-pub const DEFAULT_PROVIDER_ID: &str = "token-harbor";
 
 /// How tool calling is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -38,7 +36,7 @@ pub const PRESETS: &[ProviderPreset] = &[
     ProviderPreset {
         id: "token-harbor",
         label_ar: "Token Harbor",
-        description_ar: "مزوّد متوافق مع OpenAI. الإعدادات الافتراضية جاهزة (https://tokenharbor.ai/v1 وموديل DeepSeek V4.1 Flash المجاني) — يكفي إدخال مفتاح API.",
+        description_ar: "مزوّد متوافق مع OpenAI. عنوان الخدمة https://tokenharbor.ai/v1 وموديل DeepSeek V4.1 Flash المجاني — يكفي إدخال مفتاح API.",
         default_base_url: "https://tokenharbor.ai/v1",
         default_model: "deepseek-v4.1-flash:free",
         needs_base_url: false,
@@ -265,11 +263,11 @@ pub struct AiSettings {
 
 impl Default for AiSettings {
     fn default() -> Self {
-        let preset = preset(DEFAULT_PROVIDER_ID).expect("default preset exists");
         Self {
-            provider_id: preset.id.to_string(),
-            base_url: preset.default_base_url.to_string(),
-            model: preset.default_model.to_string(),
+            // No provider or model is selected until the user picks one.
+            provider_id: String::new(),
+            base_url: String::new(),
+            model: String::new(),
             tool_mode: ToolMode::Auto,
             include_contact: false,
             redact_personal: true,

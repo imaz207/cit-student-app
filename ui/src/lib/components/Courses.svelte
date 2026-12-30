@@ -322,8 +322,8 @@
                 <EmptyState compact icon="clock" title="لا توجد محاضرات مسجلة" message="لم تُسجل محاضرات لهذا المقرر حتى الآن." />
               </div>
             {:else}
-              <div class="table-wrap">
-                <table class="table">
+              <div class="table-wrap table-cards-wrap">
+                <table class="table table-cards">
                   <thead>
                     <tr>
                       <th>#</th>
@@ -338,25 +338,25 @@
                   <tbody>
                     {#each selected.lectures as lec (lec.index)}
                       <tr>
-                        <td class="cell-num muted">{lec.index}</td>
-                        <td class="strong">{fmtText(lec.title)}</td>
-                        <td class="cell-num">{fmtText(lec.date)}</td>
-                        <td>
+                        <td class="cell-num muted" data-label="#">{lec.index}</td>
+                        <td class="strong" data-label="المحاضرة">{fmtText(lec.title)}</td>
+                        <td class="cell-num" data-label="التاريخ">{fmtText(lec.date)}</td>
+                        <td data-label="النوع">
                           {#if lec.kind}
                             <span class="chip">{lec.kind}</span>
                           {:else}
                             <span class="faint">—</span>
                           {/if}
                         </td>
-                        <td class="cell-num">{fmtText(lec.hoursText || fmtNum(lec.hours))}</td>
-                        <td>
+                        <td class="cell-num" data-label="الساعات">{fmtText(lec.hoursText || fmtNum(lec.hours))}</td>
+                        <td data-label="الحالة">
                           <span
                             class={{ chip: true, 'chip-success': lec.attendance === 'present', 'chip-danger': lec.attendance === 'absent' }}
                           >
                             {ATTENDANCE_LABELS[lec.attendance] ?? lec.attendance}
                           </span>
                         </td>
-                        <td class="muted small">{fmtText(lec.notes)}</td>
+                        <td class="muted small" data-label="ملاحظات">{fmtText(lec.notes)}</td>
                       </tr>
                     {/each}
                   </tbody>
@@ -465,8 +465,8 @@
                 </div>
               {/if}
 
-              <div class="table-wrap">
-                <table class="table">
+              <div class="table-wrap table-cards-wrap">
+                <table class="table table-cards">
                   <thead>
                     <tr>
                       <th>#</th>
@@ -479,26 +479,26 @@
                   <tbody>
                     {#each selected.coursework as item (item.index)}
                       <tr>
-                        <td class="cell-num muted">{item.index}</td>
-                        <td class="strong">{fmtText(item.title)}</td>
-                        <td>
+                        <td class="cell-num muted" data-label="#">{item.index}</td>
+                        <td class="strong" data-label="البند">{fmtText(item.title)}</td>
+                        <td data-label="النوع">
                           {#if item.kind}
                             <span class="chip">{item.kind}</span>
                           {:else}
                             <span class="faint">—</span>
                           {/if}
                         </td>
-                        <td class="cell-num">{textOrNum(item.maxText, item.maxScore)}</td>
-                        <td class="cell-num strong">{textOrNum(item.earnedText, item.earnedScore)}</td>
+                        <td class="cell-num" data-label="الدرجة العظمى">{textOrNum(item.maxText, item.maxScore)}</td>
+                        <td class="cell-num strong" data-label="الدرجة المحصلة">{textOrNum(item.earnedText, item.earnedScore)}</td>
                       </tr>
                     {/each}
                   </tbody>
                   {#if total}
                     <tfoot>
                       <tr>
-                        <td colspan="3">المجموع</td>
-                        <td class="cell-num">{textOrNum(total.maxText, total.maxScore)}</td>
-                        <td class="cell-num">{textOrNum(total.earnedText, total.earnedScore)}</td>
+                        <td colspan="3" class="card-total-label">المجموع</td>
+                        <td class="cell-num" data-label="الدرجة العظمى">{textOrNum(total.maxText, total.maxScore)}</td>
+                        <td class="cell-num" data-label="الدرجة المحصلة">{textOrNum(total.earnedText, total.earnedScore)}</td>
                       </tr>
                     </tfoot>
                   {/if}

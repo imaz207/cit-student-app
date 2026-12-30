@@ -181,8 +181,8 @@
           {/if}
 
           {#if term.courses.length > 0}
-            <div class="table-wrap">
-              <table class="table">
+            <div class="table-wrap table-cards-wrap">
+              <table class="table table-cards">
                 <thead>
                   <tr>
                     <th>#</th>
@@ -196,12 +196,12 @@
                 <tbody>
                   {#each term.courses as c (c.index + '-' + c.code)}
                     <tr>
-                      <td class="cell-num muted">{c.index}</td>
-                      <td class="cell-num ltr">{fmtText(c.code)}</td>
-                      <td class="strong">{fmtText(c.name)}</td>
-                      <td class="cell-num">{fmtText(c.unitsText || fmtNum(c.units))}</td>
-                      <td><span class="chip grade-chip">{fmtText(c.grade)}</span></td>
-                      <td class="cell-num">{fmtText(c.pointsText || fmtNum(c.points))}</td>
+                      <td class="cell-num muted" data-label="#">{c.index}</td>
+                      <td class="cell-num ltr" data-label="الرمز">{fmtText(c.code)}</td>
+                      <td class="strong" data-label="المقرر">{fmtText(c.name)}</td>
+                      <td class="cell-num" data-label="الوحدات">{fmtText(c.unitsText || fmtNum(c.units))}</td>
+                      <td data-label="التقدير"><span class="chip grade-chip">{fmtText(c.grade)}</span></td>
+                      <td class="cell-num" data-label="النقاط">{fmtText(c.pointsText || fmtNum(c.points))}</td>
                     </tr>
                   {/each}
                 </tbody>

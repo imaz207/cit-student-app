@@ -86,6 +86,7 @@
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
+  --ui-scale: 1;
   --bg: #f6f3ee;
   --bg-elevated: #ffffff;
   --bg-soft: #f1ece5;
@@ -247,6 +248,15 @@ html,
 body,
 #app {
   height: 100%;
+}
+
+/* User-selected UI scale (Appearance → حجم الواجهة). The print document keeps
+   its physical A4 layout regardless of this setting. */
+html {
+  zoom: var(--ui-scale, 1);
+}
+html.print-mode {
+  zoom: 1 !important;
 }
 
 body {
@@ -1181,50 +1191,134 @@ body.print-mode #app {
     -webkit-text-size-adjust: 100%;
   }
   body {
-    font-size: 16px;
+    font-size: 16.5px;
+    line-height: 1.7;
     overscroll-behavior-y: none;
   }
+  /* Responsive tables: every row becomes a readable card, no horizontal scroll. */
+  .table-cards-wrap {
+    overflow-x: visible;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+  }
+  .table-cards {
+    display: block;
+    width: 100%;
+    font-size: 14px;
+  }
+  .table-cards thead {
+    display: none;
+  }
+  .table-cards tbody,
+  .table-cards tfoot {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .table-cards tr {
+    display: block;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-sm);
+  }
+  .table-cards tbody tr:hover td {
+    background: transparent;
+  }
+  .table-cards td {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+    padding: 7px 0;
+    border-bottom: 1px dashed var(--border);
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+    vertical-align: top;
+  }
+  .table-cards td:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+  .table-cards td:first-child {
+    padding-top: 0;
+  }
+  .table-cards td::before {
+    content: attr(data-label);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    line-height: 1.7;
+  }
+  .table-cards td > * {
+    justify-self: start;
+    max-width: 100%;
+  }
+  .table-cards td[data-label='']::before,
+  .table-cards td.card-total-label::before {
+    content: none;
+  }
+  .table-cards tfoot td {
+    border-top: none;
+    background: transparent;
+  }
+  .table-cards tfoot tr {
+    background: var(--bg-soft);
+    border-color: var(--border-strong);
+  }
+  .table-cards td.card-total-label {
+    display: block;
+    font-weight: 800;
+    color: var(--text);
+    border-bottom: 1px solid var(--border);
+  }
+  .table-cards .cell-num {
+    white-space: normal;
+  }
   .page {
-    padding: 14px 14px 28px;
-    gap: 14px;
+    padding: 16px 16px 32px;
+    gap: 16px;
     max-width: none;
   }
   .card {
-    padding: 16px;
+    padding: 18px;
     border-radius: 16px;
   }
   .card-head {
-    margin-bottom: 12px;
-    gap: 8px;
+    margin-bottom: 14px;
+    gap: 10px;
   }
   .card-title {
-    font-size: 16.5px;
+    font-size: 17px;
   }
   .btn {
-    height: 42px;
-    padding: 0 16px;
-    font-size: 14.5px;
+    height: 44px;
+    padding: 0 17px;
+    font-size: 15px;
     border-radius: 12px;
   }
   .btn-sm {
-    height: 36px;
-    padding: 0 12px;
-    font-size: 13px;
+    height: 38px;
+    padding: 0 13px;
+    font-size: 13.5px;
     border-radius: 10px;
   }
   .btn-icon {
-    width: 42px;
-    height: 42px;
+    width: 44px;
+    height: 44px;
     padding: 0;
   }
   .btn-icon.btn-sm {
-    width: 36px;
+    width: 38px;
   }
   .input,
   .select,
   .textarea {
     font-size: 16px;
-    padding: 11px 12px;
+    padding: 12px 13px;
     border-radius: 12px;
   }
   .input-sm {

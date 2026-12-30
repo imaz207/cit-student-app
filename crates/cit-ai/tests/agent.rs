@@ -34,6 +34,7 @@ async fn make_rig() -> Rig {
     let env = test_env();
     let service = AssistantService::new(env.store.clone(), env.secrets.clone());
     let settings = AiSettings {
+        provider_id: "test-provider".to_string(),
         base_url: format!("{}/v1", server.uri()),
         model: "test-model".to_string(),
         ..Default::default()
@@ -491,6 +492,7 @@ async fn not_configured_and_validation_errors_emit_error_without_creating_conver
     let env = test_env();
     let service = AssistantService::new(env.store.clone(), env.secrets.clone());
     let settings = AiSettings {
+        provider_id: "test-provider".into(),
         base_url: format!("{}/v1", server.uri()),
         model: "m".into(),
         ..Default::default()
@@ -910,7 +912,8 @@ async fn settings_keys_connection_test_and_unredacted_mode() {
     assert!(!p.apply_preset("missing"));
 
     // API key storage (separate per provider).
-    assert!(rig.service.has_api_key("token-harbor").unwrap());
+    assert!(rig.service.has_api_key("test-provider").unwrap());
+    assert!(!rig.service.has_api_key("token-harbor").unwrap());
     assert!(!rig.service.has_api_key("openai").unwrap());
     rig.service.save_api_key("openai", "sk-openai").unwrap();
     assert_eq!(
@@ -966,16 +969,27 @@ async fn settings_keys_connection_test_and_unredacted_mode() {
     assert!(block.contains("طالب تجريبي"));
     assert!(block.contains("999999999"));
 
-    // The default Token Harbor preset ships its base URL and free model, and
-    // rows saved before those defaults existed are upgraded when loaded.
+    // Fresh settings have no provider or model selected: the user must pick one.
     let def = AiSettings::default();
-    assert_eq!(def.provider_id, "token-harbor");
-    assert_eq!(def.base_url, "https://tokenharbor.ai/v1");
-    assert_eq!(def.model, "deepseek-v4.1-flash:free");
-    assert!(!AssistantService::presets()[0].needs_base_url);
+    assert!(def.provider_id.is_empty());
+    assert!(def.base_url.is_empty());
+    assert!(def.model.is_empty());
+    assert!(def.redact_personal);
+    let fresh_env = test_env();
+    let fresh = AssistantService::new(fresh_env.store.clone(), fresh_env.secrets.clone());
+    let fresh_settings = fresh.settings();
+    assert!(fresh_settings.provider_id.is_empty());
+    assert!(fresh_settings.base_url.is_empty());
+    assert!(fresh_settings.model.is_empty());
+    assert!(!fresh.has_api_key("").unwrap_or(false));
+    assert!(fresh.save_settings(&AiSettings::default()).is_err());
+    assert!(fresh.save_api_key("", "k").is_err());
 
+    // Rows saved earlier with Token Harbor and a missing URL/model are upgraded
+    // from the selected preset when loaded.
     let rig3 = make_rig().await;
     let legacy = AiSettings {
+        provider_id: "token-harbor".into(),
         base_url: "  ".into(),
         model: String::new(),
         ..Default::default()
@@ -984,13 +998,11 @@ async fn settings_keys_connection_test_and_unredacted_mode() {
     let loaded = rig3.service.settings();
     assert_eq!(loaded.base_url, "https://tokenharbor.ai/v1");
     assert_eq!(loaded.model, "deepseek-v4.1-flash:free");
-    assert_eq!(
-        rig3.service.api_key("token-harbor").unwrap().as_deref(),
-        Some("sk-test")
-    );
+    assert!(rig3.service.has_api_key("test-provider").unwrap());
 
     // A bare Token Harbor site URL is healed to the /v1 API base.
     let bare = AiSettings {
+        provider_id: "token-harbor".into(),
         base_url: "https://tokenharbor.ai/".into(),
         model: "  ".into(),
         ..Default::default()

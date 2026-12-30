@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { api, toApiError } from '../api';
   import { app } from '../stores/app.svelte';
   import { fmtNum } from '../format';
@@ -17,7 +17,6 @@
   const overview = $derived(app.gpa);
   const trend = $derived(overview?.trend ?? []);
   const courses = $derived(overview?.currentCourses ?? []);
-  const scale = $derived(overview?.gradeScale ?? []);
 
   function shortTerm(term: string): string {
     const t = (term ?? '').trim();
@@ -63,26 +62,29 @@
     return { points: plotted, ticks };
   });
 
-  let choices = $state<Record<string, string>>({});
+  // Per-course expected grade (0–100). `undefined` means "not set yet" so the
+  // course is excluded until the user moves its slider or types a value.
+  let choices = $state<Record<string, number>>({});
   let sim = $state<GpaSimulation | null>(null);
   let simBusy = $state(false);
   let simError = $state<string | null>(null);
   let seq = 0;
+  let simTimer: ReturnType<typeof setTimeout> | null = null;
 
   const hasSelections = $derived(
-    courses.some((c) => {
-      const v = choices[c.key];
-      return v !== undefined && v !== '';
-    }),
+    courses.some((c) => choices[c.key] !== undefined && Number.isFinite(choices[c.key])),
   );
+
+  onDestroy(() => {
+    if (simTimer) clearTimeout(simTimer);
+  });
 
   async function simulate(): Promise<void> {
     const selections: GpaSelection[] = [];
     for (const c of courses) {
-      const raw = choices[c.key];
-      if (raw === undefined || raw === '') continue;
-      const value = Number(raw);
-      if (Number.isFinite(value)) selections.push({ key: c.key, gradeValue: value });
+      const value = choices[c.key];
+      if (value === undefined || !Number.isFinite(value)) continue;
+      selections.push({ key: c.key, gradeValue: Math.min(100, Math.max(0, value)) });
     }
     if (selections.length === 0) {
       seq += 1;
@@ -107,12 +109,51 @@
     }
   }
 
-  function onSelect(key: string, value: string): void {
-    choices = { ...choices, [key]: value };
-    void simulate();
+  function scheduleSimulate(): void {
+    if (simTimer) clearTimeout(simTimer);
+    simTimer = setTimeout(() => {
+      simTimer = null;
+      void simulate();
+    }, 180);
+  }
+
+  function setChoice(key: string, value: number): void {
+    const clamped = Math.min(100, Math.max(0, Math.round(value * 2) / 2));
+    choices = { ...choices, [key]: clamped };
+    scheduleSimulate();
+  }
+
+  function onSliderInput(key: string, raw: string): void {
+    const value = Number(raw);
+    if (Number.isFinite(value)) setChoice(key, value);
+  }
+
+  function onNumberInput(key: string, raw: string): void {
+    const trimmed = raw.trim();
+    if (trimmed === '') {
+      const next = { ...choices };
+      delete next[key];
+      choices = next;
+      scheduleSimulate();
+      return;
+    }
+    const value = Number(trimmed);
+    if (!Number.isFinite(value) || value < 0 || value > 100) return;
+    setChoice(key, value);
+  }
+
+  function clearChoice(key: string): void {
+    const next = { ...choices };
+    delete next[key];
+    choices = next;
+    scheduleSimulate();
   }
 
   function resetSim(): void {
+    if (simTimer) {
+      clearTimeout(simTimer);
+      simTimer = null;
+    }
     choices = {};
     seq += 1;
     sim = null;
@@ -179,7 +220,8 @@
       <div>
         <div class="sim-name">حاسبة «ماذا لو؟» للمعدل المتوقع</div>
         <p class="sim-desc tiny muted">
-          اختر تقديراً متوقعاً لأي مقرر من مقررات الفصل الحالي لمعرفة أثره على معدلك الفصلي والتراكمي.
+          حرّك شريط التقدير المتوقع (من 0 إلى 100) لأي مقرر من مقررات الفصل الحالي لمعرفة أثره على
+          معدلك الفصلي والتراكمي.
         </p>
       </div>
     </div>
@@ -198,29 +240,62 @@
   {:else}
     <div class="sim-grid">
       {#each courses as c (c.key)}
-        <label class="sim-course">
-          <span class="sim-course-info">
-            <span class="sim-course-name">{c.name}</span>
-            <span class="sim-course-meta">
-              <span class="sim-course-code ltr">{c.code}</span>
-              <span class="sim-course-units">{fmtNum(c.units)} وحدات</span>
+        {let val = $derived(choices[c.key])}
+        <div class="sim-course">
+          <div class="sim-course-top">
+            <span class="sim-course-info">
+              <span class="sim-course-name">{c.name}</span>
+              <span class="sim-course-meta">
+                <span class="sim-course-code ltr">{c.code}</span>
+                <span class="sim-course-units">{fmtNum(c.units)} وحدات</span>
+              </span>
             </span>
-          </span>
-          <span class="sim-select-wrap">
-            <select
-              class="sim-select"
-              value={choices[c.key] ?? ''}
-              onchange={(e) => onSelect(c.key, (e.target as HTMLSelectElement).value)}
-              aria-label="التقدير المتوقع لمقرر {c.name}"
-            >
-              <option value="">— التقدير المتوقع —</option>
-              {#each scale as g (g.value)}
-                <option value={String(g.value)}>{g.label} ({fmtNum(g.value)})</option>
-              {/each}
-            </select>
-            <span class="sim-chevron" aria-hidden="true"><Icon name="chevron-down" size={15} /></span>
-          </span>
-        </label>
+            <span class="sim-value-wrap">
+              <input
+                class="sim-value-input num"
+                type="number"
+                min="0"
+                max="100"
+                step="1"
+                inputmode="decimal"
+                placeholder="—"
+                value={val === undefined ? '' : val}
+                oninput={(e) => onNumberInput(c.key, (e.target as HTMLInputElement).value)}
+                aria-label="التقدير المتوقع لمقرر {c.name} من 0 إلى 100"
+              />
+              <span class="sim-value-unit">%</span>
+            </span>
+          </div>
+          <div class="sim-slider-row">
+            <span class="sim-bound ltr">0</span>
+            <input
+              class="sim-slider"
+              type="range"
+              min="0"
+              max="100"
+              step="0.5"
+              value={val === undefined ? 0 : val}
+              oninput={(e) => onSliderInput(c.key, (e.target as HTMLInputElement).value)}
+              aria-label="شريط التقدير المتوقع لمقرر {c.name}"
+            />
+            <span class="sim-bound ltr">100</span>
+          </div>
+          <div class="sim-course-foot tiny muted">
+            {#if val === undefined}
+              <span>غير محدد — حرّك الشريط أو اكتب التقدير لإدخاله في الحساب.</span>
+            {:else}
+              <span>التقدير المتوقع: <b class="num">{fmtNum(val)}%</b></span>
+              <button
+                type="button"
+                class="sim-clear"
+                onclick={() => clearChoice(c.key)}
+                aria-label="إزالة تقدير مقرر {c.name}"
+              >
+                إزالة
+              </button>
+            {/if}
+          </div>
+        </div>
       {/each}
     </div>
 
@@ -291,7 +366,7 @@
   .gpa-chart {
     width: 100%;
     height: auto;
-    min-width: 360px;
+    min-width: 0;
     display: block;
     direction: ltr;
   }
@@ -367,18 +442,24 @@
   }
   .sim-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 10px;
   }
   .sim-course {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px 12px;
-    border-radius: 12px;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 14px;
     background: var(--bg-soft);
     border: 1px solid var(--border);
+    min-width: 0;
+  }
+  .sim-course-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
     min-width: 0;
   }
   .sim-course-info {
@@ -389,18 +470,17 @@
     line-height: 1.5;
   }
   .sim-course-name {
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 700;
     color: var(--text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
   .sim-course-meta {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
-    font-size: 10.5px;
+    font-size: 11.5px;
     color: var(--text-muted);
   }
   .sim-course-code {
@@ -410,38 +490,127 @@
     border: 1px solid var(--border);
     font-weight: 600;
   }
-  .sim-select-wrap {
-    position: relative;
+  .sim-value-wrap {
     flex: none;
-    width: 132px;
-  }
-  .sim-select {
-    width: 100%;
-    height: 34px;
-    padding: 0 26px 0 9px;
-    border-radius: 9px;
-    border: 1px solid var(--border);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    direction: ltr;
+    padding: 4px 8px;
+    border-radius: 10px;
     background: var(--bg-elevated);
+    border: 1px solid var(--border);
+  }
+  .sim-value-input {
+    width: 52px;
+    border: none;
+    background: transparent;
     color: var(--text);
     font-family: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    appearance: none;
-    cursor: pointer;
-  }
-  .sim-select:focus {
+    font-size: 15px;
+    font-weight: 800;
+    text-align: center;
+    padding: 0;
     outline: none;
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  .sim-value-input::-webkit-outer-spin-button,
+  .sim-value-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  .sim-value-wrap:focus-within {
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-ring);
   }
-  .sim-chevron {
-    position: absolute;
-    inset-inline-end: 7px;
-    top: 50%;
-    transform: translateY(-50%);
-    display: inline-flex;
+  .sim-value-unit {
+    font-size: 12px;
+    font-weight: 700;
     color: var(--text-faint);
-    pointer-events: none;
+  }
+  .sim-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    direction: ltr;
+  }
+  .sim-bound {
+    flex: none;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-faint);
+    width: 24px;
+    text-align: center;
+  }
+  .sim-slider {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    margin: 0;
+    direction: ltr;
+    accent-color: var(--accent);
+    cursor: pointer;
+    touch-action: pan-y;
+  }
+  .sim-slider::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--border-strong);
+  }
+  .sim-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    margin-top: -8px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 3px solid var(--bg-elevated);
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.25);
+  }
+  .sim-slider::-moz-range-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--border-strong);
+  }
+  .sim-slider::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 3px solid var(--bg-elevated);
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.25);
+  }
+  .sim-slider:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 999px;
+  }
+  .sim-course-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 20px;
+    line-height: 1.5;
+  }
+  .sim-course-foot b {
+    color: var(--text);
+  }
+  .sim-clear {
+    flex: none;
+    border: none;
+    background: transparent;
+    color: var(--accent);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 2px 4px;
+    border-radius: 6px;
+  }
+  .sim-clear:hover {
+    background: var(--accent-soft);
   }
   .sim-error {
     display: flex;

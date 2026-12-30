@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { api, toApiError } from '../api';
-  import { app } from '../stores/app.svelte';
+  import { app, UI_SCALE_OPTIONS } from '../stores/app.svelte';
   import { assistant } from '../stores/assistant.svelte';
   import {
     SECTION_LABELS,
@@ -98,8 +98,9 @@
   );
   const isCustomProvider = $derived(currentPreset?.needsBaseUrl === true);
   const keyPlaceholder = $derived(currentPreset?.keyPlaceholder || 'مفتاح API');
+  const hasProvider = $derived(draft.providerId.trim().length > 0);
   const ready = $derived(
-    keyExists && draft.baseUrl.trim().length > 0 && draft.model.trim().length > 0,
+    hasProvider && keyExists && draft.baseUrl.trim().length > 0 && draft.model.trim().length > 0,
   );
   const customCount = $derived(draft.customInstructions.length);
   const modelLabel = $derived(draft.model ? modelDisplayName(draft.model) : '');
@@ -157,7 +158,7 @@
 
   const SECTIONS: SettingsSection[] = [
     { key: 'account', title: 'الحساب والبيانات', desc: 'المزامنة والحساب المحفوظ وتسجيل الخروج', icon: 'user' },
-    { key: 'appearance', title: 'المظهر', desc: 'الوضع، الصورة الشخصية، والتحقق من التحديثات', icon: 'moon' },
+    { key: 'appearance', title: 'المظهر', desc: 'الوضع، حجم الواجهة، الصورة الشخصية، والتحقق من التحديثات', icon: 'moon' },
     { key: 'study', title: 'الدراسة والحرمان', desc: 'حد الحرمان وطريقة حساب الغياب', icon: 'percent' },
     { key: 'reminders', title: 'التنبيهات والتذكيرات', desc: 'تذكير المحاضرات والامتحانات والإعلانات', icon: 'bell' },
     { key: 'pin', title: 'قفل التطبيق برمز PIN', desc: 'حماية التطبيق برمز سري محلي', icon: 'lock' },
@@ -213,13 +214,19 @@
 
   // Check whether a key is stored whenever the selected provider changes.
   $effect(() => {
-    const pid = draft.providerId.trim() || 'token-harbor';
-    if (!loaded || pid === keyCheckProvider) return;
+    const pid = draft.providerId.trim();
+    if (!loaded) return;
+    if (!pid) {
+      keyCheckProvider = '';
+      keyExists = false;
+      return;
+    }
+    if (pid === keyCheckProvider) return;
     keyCheckProvider = pid;
     void (async () => {
       try {
         const has = await api.assistantHasApiKey(pid);
-        if ((draft.providerId.trim() || 'token-harbor') === pid) keyExists = has;
+        if (draft.providerId.trim() === pid) keyExists = has;
       } catch {
         /* ignore: treat as unknown / not stored */
       }
@@ -246,12 +253,22 @@
 
   function selectProvider(providerId: string): void {
     const p = assistant.presets.find((x) => x.id === providerId);
-    if (!p || draft.providerId === p.id) return;
-    draft.providerId = p.id;
-    draft.baseUrl = p.defaultBaseUrl;
-    draft.model = p.defaultModel;
-    draft.models = [];
-    draft.supportsTools = null;
+    if (!p) {
+      draft.providerId = '';
+      draft.baseUrl = '';
+      draft.model = '';
+      draft.models = [];
+      draft.supportsTools = null;
+      keyExists = false;
+      keyCheckProvider = '';
+    } else {
+      if (draft.providerId === p.id) return;
+      draft.providerId = p.id;
+      draft.baseUrl = p.defaultBaseUrl;
+      draft.model = p.defaultModel;
+      draft.models = [];
+      draft.supportsTools = null;
+    }
     manualModel = false;
     modelPickerOpen = false;
     modelQuery = '';
@@ -307,6 +324,10 @@
 
   async function saveSettings(): Promise<void> {
     if (saving || !dirty) return;
+    if (!draft.providerId.trim()) {
+      app.toast('error', 'اختر مزوّد المساعد أولاً.', 4500);
+      return;
+    }
     saving = true;
     try {
       await api.assistantSaveSettings(snap());
@@ -322,6 +343,10 @@
   async function saveKey(): Promise<void> {
     const key = keyInput.trim();
     if (!key || savingKey) return;
+    if (!draft.providerId.trim()) {
+      keyMessage = { ok: false, text: 'اختر المزوّد أولاً.' };
+      return;
+    }
     savingKey = true;
     keyMessage = null;
     confirmDeleteKey = false;
@@ -366,6 +391,10 @@
   async function testConnection(): Promise<void> {
     if (testing || savingKey) return;
     testState = null;
+    if (!draft.providerId.trim()) {
+      testState = { ok: false, message: 'اختر المزوّد أولاً.', modelsCount: 0 };
+      return;
+    }
     const key = keyInput.trim();
     if (!key && !keyExists) {
       testState = {
@@ -417,6 +446,10 @@
   async function fetchModels(): Promise<void> {
     if (listing || testing) return;
     modelMessage = null;
+    if (!draft.providerId.trim()) {
+      modelMessage = { ok: false, text: 'اختر المزوّد أولاً.' };
+      return;
+    }
     const key = keyInput.trim();
     if (!key && !keyExists) {
       modelMessage = {
@@ -902,6 +935,31 @@
           <span class="to-desc">ألوان هادئة للاستخدام ليلاً</span>
         </span>
       </button>
+    </div>
+
+    <div class="scale-block">
+      <div class="sub-head"><Icon name="edit" size={15} /> حجم الواجهة</div>
+      <p class="hint scale-hint">
+        اختر حجم الخط والعناصر في كل شاشات التطبيق. يُحفظ الاختيار على هذا الجهاز فقط، ولا تتأثر
+        مستندات PDF المصدّرة بحجم الواجهة.
+      </p>
+      <div class="scale-opts" role="radiogroup" aria-label="حجم واجهة التطبيق">
+        {#each UI_SCALE_OPTIONS as opt (opt.value)}
+          <button
+            type="button"
+            class={{ 'scale-opt': true, active: app.uiScale === opt.value }}
+            role="radio"
+            aria-checked={app.uiScale === opt.value}
+            onclick={() => app.setUiScale(opt.value)}
+          >
+            <span class="scale-sample" style="font-size: {13 * opt.scale}px">أ</span>
+            <span class="scale-text">
+              <span class="scale-label">{opt.label}</span>
+              <span class="scale-percent num ltr">{opt.percent}%</span>
+            </span>
+          </button>
+        {/each}
+      </div>
     </div>
 
     <div class="pref-list">
@@ -1438,6 +1496,7 @@
                 value={draft.providerId}
                 onchange={(e) => selectProvider((e.target as HTMLSelectElement).value)}
               >
+                <option value="">— اختر المزوّد —</option>
                 {#each assistant.presets as p (p.id)}
                   <option value={p.id}>{p.labelAr}</option>
                 {/each}
@@ -1452,6 +1511,10 @@
           </div>
           {#if currentPreset}
             <p class="hint provider-desc">{currentPreset.descriptionAr}</p>
+          {:else}
+            <p class="hint provider-desc">
+              اختر المزوّد الذي تريد استخدامه؛ لا يُحدَّد أي مزوّد أو موديل تلقائياً.
+            </p>
           {/if}
         </div>
 
@@ -1495,7 +1558,7 @@
                 type="button"
                 class="btn btn-outline btn-sm"
                 onclick={fetchModels}
-                disabled={listing || testing || savingKey}
+                disabled={!hasProvider || listing || testing || savingKey}
               >
                 {#if listing}
                   <span class="spinner spinner-sm"></span>
@@ -1512,10 +1575,11 @@
               id="ai-model"
               class="input input-ltr"
               type="text"
-              placeholder="معرّف الموديل، مثال: deepseek-v4.1-flash:free"
+              placeholder={hasProvider ? 'معرّف الموديل من المزوّد' : 'اختر المزوّد أولاً'}
               bind:value={draft.model}
               autocomplete="off"
               spellcheck="false"
+              disabled={!hasProvider}
             />
             <p class="hint">
               {#if draft.models.length === 0}
@@ -1532,6 +1596,7 @@
                 onclick={toggleModelPicker}
                 aria-haspopup="listbox"
                 aria-expanded={modelPickerOpen}
+                disabled={!hasProvider}
               >
                 {#if draft.model}
                   <span class="model-trigger-text">
@@ -1621,7 +1686,7 @@
                 bind:value={keyInput}
                 autocomplete="off"
                 spellcheck="false"
-                disabled={savingKey}
+                disabled={!hasProvider || savingKey}
               />
               <button
                 type="button"
@@ -1637,7 +1702,7 @@
               type="button"
               class="btn btn-outline"
               onclick={saveKey}
-              disabled={!keyInput.trim() || savingKey || testing}
+              disabled={!hasProvider || !keyInput.trim() || savingKey || testing}
             >
               {#if savingKey}
                 <span class="spinner spinner-sm"></span>
@@ -1695,7 +1760,7 @@
           type="button"
           class="btn btn-soft"
           onclick={testConnection}
-          disabled={testing || savingKey || listing}
+          disabled={!hasProvider || testing || savingKey || listing}
         >
           {#if testing}
             <span class="spinner spinner-sm"></span>
@@ -1825,7 +1890,7 @@
             type="button"
             class="btn btn-primary"
             onclick={saveSettings}
-            disabled={!dirty || saving || testing || listing}
+            disabled={!dirty || !hasProvider || saving || testing || listing}
           >
             {#if saving}
               <span class="spinner spinner-sm"></span>
@@ -2130,6 +2195,72 @@
   .to-desc {
     font-size: 12px;
     color: var(--text-faint);
+  }
+  .scale-block {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px dashed var(--border);
+    max-width: 640px;
+  }
+  .scale-hint {
+    margin: 2px 0 10px;
+    line-height: 1.7;
+  }
+  .scale-opts {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .scale-opt {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 10px 6px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-soft);
+    color: var(--text);
+    min-height: 68px;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  .scale-opt:hover {
+    border-color: var(--border-strong);
+  }
+  .scale-opt.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+  }
+  .scale-sample {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--bg-elevated);
+    color: var(--accent);
+    font-weight: 800;
+    line-height: 1;
+    border: 1px solid var(--border);
+  }
+  .scale-text {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    line-height: 1.35;
+  }
+  .scale-label {
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .scale-percent {
+    font-size: 11px;
+    color: var(--text-muted);
   }
   .pref-list {
     margin-top: 16px;

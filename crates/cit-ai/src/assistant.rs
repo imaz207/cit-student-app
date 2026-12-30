@@ -95,11 +95,9 @@ impl AssistantService {
             .ok()
             .flatten()
             .unwrap_or_default();
-        if settings.provider_id.trim().is_empty() {
-            settings.provider_id = crate::settings::DEFAULT_PROVIDER_ID.to_string();
-        }
         // Upgrade rows saved before the preset shipped defaults: fill a missing
-        // base URL / model from the selected provider preset.
+        // base URL / model from the selected provider preset. A fresh install
+        // has no provider yet, so it stays empty until the user chooses one.
         if let Some(preset) = crate::settings::preset(settings.provider_id.trim()) {
             let base = settings.base_url.trim().trim_end_matches('/');
             // Token Harbor's OpenAI-compatible API lives under /v1; the bare
@@ -123,9 +121,6 @@ impl AssistantService {
 
     fn sanitize(settings: &mut AiSettings) {
         settings.provider_id = clean_provider_id(&settings.provider_id);
-        if settings.provider_id.is_empty() {
-            settings.provider_id = crate::settings::DEFAULT_PROVIDER_ID.to_string();
-        }
         let raw_url = settings.base_url.trim();
         let url = if raw_url.ends_with("://") {
             raw_url.to_string()
@@ -165,6 +160,9 @@ impl AssistantService {
     pub fn save_settings(&self, settings: &AiSettings) -> Result<AiSettings, AiError> {
         let mut clean = settings.clone();
         Self::sanitize(&mut clean);
+        if clean.provider_id.is_empty() {
+            return Err(AiError::InvalidConfig("اختر مزوّد المساعد أولاً.".into()));
+        }
         self.store
             .set_setting_json(SETTINGS_KEY, &clean)
             .map_err(AiError::from)?;
@@ -241,6 +239,9 @@ impl AssistantService {
         settings: &AiSettings,
         key_override: Option<&str>,
     ) -> Result<ConnectionCheck, AiError> {
+        if clean_provider_id(&settings.provider_id).is_empty() {
+            return Err(AiError::InvalidConfig("اختر مزوّد المساعد أولاً.".into()));
+        }
         if settings.base_url.trim().is_empty() {
             return Err(AiError::InvalidConfig(
                 "أدخل عنوان خدمة المزوّد (Base URL).".into(),
@@ -256,9 +257,6 @@ impl AssistantService {
             if saved.model.trim().is_empty() && !saved.models.is_empty() {
                 saved.model = saved.models[0].clone();
             }
-            if saved.provider_id.trim().is_empty() {
-                saved.provider_id = crate::settings::DEFAULT_PROVIDER_ID.to_string();
-            }
             let _ = self.save_settings(&saved);
         }
         Ok(check)
@@ -270,6 +268,9 @@ impl AssistantService {
         settings: &AiSettings,
         key_override: Option<&str>,
     ) -> Result<Vec<String>, AiError> {
+        if clean_provider_id(&settings.provider_id).is_empty() {
+            return Err(AiError::InvalidConfig("اختر مزوّد المساعد أولاً.".into()));
+        }
         let client = self.client(settings, key_override)?;
         let models = client.list_models().await?;
         let mut saved = settings.clone();
@@ -345,6 +346,12 @@ impl AssistantService {
         }
 
         let settings = self.settings();
+        if clean_provider_id(&settings.provider_id).is_empty() {
+            let _ = tx.send(error_event(&AiError::InvalidConfig(
+                "اختر مزوّد المساعد من الإعدادات أولاً.".into(),
+            )));
+            return;
+        }
         if settings.base_url.trim().is_empty() {
             let _ = tx.send(error_event(&AiError::InvalidConfig(
                 "أدخل عنوان خدمة المزوّد (Base URL) في إعدادات المساعد.".into(),

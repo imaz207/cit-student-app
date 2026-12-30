@@ -223,8 +223,8 @@
             message="لا يوجد مقرر في الخطة يطابق البحث أو التصفية الحالية."
           />
         {:else}
-          <div class="table-wrap">
-            <table class="table">
+          <div class="table-wrap table-cards-wrap">
+            <table class="table table-cards">
               <thead>
                 <tr>
                   <th>#</th>
@@ -240,9 +240,9 @@
                   {let tone = $derived(toneOf(it.state))}
                   {let avail = $derived(planAvailability(it))}
                   <tr class={{ 'is-locked': !!avail.requires }}>
-                    <td class="cell-num muted">{it.index}</td>
-                    <td class="cell-num ltr">{fmtText(it.code)}</td>
-                    <td>
+                    <td class="cell-num muted" data-label="#">{it.index}</td>
+                    <td class="cell-num ltr" data-label="الرمز">{fmtText(it.code)}</td>
+                    <td data-label="المقرر">
                       <div class="strong">{fmtText(it.name)}</div>
                       {#if it.links.length > 0}
                         <div class="plan-links">
@@ -252,8 +252,8 @@
                         </div>
                       {/if}
                     </td>
-                    <td>{fmtText(it.completion)}</td>
-                    <td>
+                    <td data-label="الإتمام">{fmtText(it.completion)}</td>
+                    <td data-label="الإتاحة">
                       {#if avail.requires}
                         <span class="req-chip" title="متطلب سابق: {avail.requires}">
                           <Icon name="lock" size={13} />
@@ -265,7 +265,7 @@
                         <span class="muted">{avail.text}</span>
                       {/if}
                     </td>
-                    <td>
+                    <td data-label="الحالة">
                       {#if it.state}
                         <span
                           class={{ chip: true, 'chip-success': tone === 'success', 'chip-accent': tone === 'accent', 'chip-warn': tone === 'warn' }}

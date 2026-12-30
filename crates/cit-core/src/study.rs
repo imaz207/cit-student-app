@@ -1108,6 +1108,41 @@ mod tests {
         assert_eq!(sim.cumulative_gpa, Some(3.36));
         assert_eq!(sim.projected_units, 11.0);
 
+        // Fractional slider/typed grades (0–100) are accepted.
+        let frac = gpa_simulate(
+            Some(&tr),
+            Some(&page),
+            &[GpaSelection {
+                key: "c9".into(),
+                grade_value: 73.5,
+            }],
+        )
+        .unwrap();
+        assert_eq!(frac.term_units, 3.0);
+        assert_eq!(frac.term_points, 220.5);
+        assert_eq!(frac.term_gpa, Some(73.5));
+        // Boundary values 0 and 100 are valid.
+        let zero = gpa_simulate(
+            Some(&tr),
+            Some(&page),
+            &[GpaSelection {
+                key: "c9".into(),
+                grade_value: 0.0,
+            }],
+        )
+        .unwrap();
+        assert_eq!(zero.term_gpa, Some(0.0));
+        let full = gpa_simulate(
+            Some(&tr),
+            Some(&page),
+            &[GpaSelection {
+                key: "c9".into(),
+                grade_value: 100.0,
+            }],
+        )
+        .unwrap();
+        assert_eq!(full.term_gpa, Some(100.0));
+
         // Unknown keys are ignored; invalid grades are rejected.
         let sim2 = gpa_simulate(
             Some(&tr),

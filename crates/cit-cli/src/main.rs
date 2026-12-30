@@ -265,6 +265,18 @@ fn apply_ai_flags(
 ) -> Result<()> {
     let mut settings = assistant.settings();
     let mut changed = false;
+    let has_ai_flags = ai_base_url.is_some()
+        || ai_model.is_some()
+        || ai_api_key.is_some()
+        || tools.is_some()
+        || no_redact
+        || include_contact;
+    // Fresh settings have no provider selected; explicit CLI flags choose the
+    // generic OpenAI-compatible provider.
+    if has_ai_flags && settings.provider_id.trim().is_empty() {
+        settings.provider_id = "openai-compatible".to_string();
+        changed = true;
+    }
     if let Some(url) = ai_base_url {
         settings.base_url = url.clone();
         changed = true;
@@ -296,7 +308,11 @@ fn apply_ai_flags(
 
 fn print_ai_config(assistant: &AssistantService) -> Result<()> {
     let s = assistant.settings();
-    let has_key = assistant.has_api_key(&s.provider_id)?;
+    let has_key = if s.provider_id.trim().is_empty() {
+        false
+    } else {
+        assistant.has_api_key(&s.provider_id)?
+    };
     println!(
         "المزوّد: {} ({})",
         s.provider_id,
@@ -371,7 +387,12 @@ async fn cmd_ask(
     if settings.model.trim().is_empty() {
         missing.push("--ai-model");
     }
-    if !assistant.has_api_key(&settings.provider_id)? {
+    let has_key = if settings.provider_id.trim().is_empty() {
+        false
+    } else {
+        assistant.has_api_key(&settings.provider_id)?
+    };
+    if !has_key {
         missing.push("--ai-api-key (أو CIT_AI_API_KEY)");
     }
     if !missing.is_empty() {

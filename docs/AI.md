@@ -14,13 +14,15 @@
 
 | id | ملاحظات |
 | --- | --- |
-| `token-harbor` | الافتراضي. Base URL: `https://tokenharbor.ai/v1`، والموديل: `deepseek-v4.1-flash:free` (DeepSeek V4.1 Flash — الحصة المجانية، بدون فوترة). يكفي إدخال مفتاح API. |
+| `token-harbor` | Base URL: `https://tokenharbor.ai/v1`، والموديل: `deepseek-v4.1-flash:free` (DeepSeek V4.1 Flash — الحصة المجانية، بدون فوترة). يكفي إدخال مفتاح API. |
 | `openai` | OpenAI الرسمي: `https://api.openai.com/v1`، الموديل الافتراضي `gpt-4o-mini`. |
 | `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `together`, `fireworks`, `cerebras`, `perplexity`, `moonshot`, `zhipu`, `dashscope`, `github`, `nebius`, `sambanova` | مزوّدات سحابية متوافقة مع OpenAI بعناوينها الرسمية. |
 | `ollama`, `lmstudio`, `vllm` | خوادم محلية (`http://localhost:...`) — ضع أي قيمة للمفتاح. |
 | `openai-compatible` | «مزوّد آخر (إضافة مزوّد)»: `needsBaseUrl=true`، يظهر حقل Base URL عند اختياره. |
 
-> عند اختيار مزوّد يُضبط `baseUrl` و`model` من الإعداد الجاهز وتُمسح قائمة الموديلات و`supportsTools`.
+> لا يُختار أي مزوّد أو موديل افتراضياً في الإعدادات الجديدة (`providerId` و`baseUrl` و`model`
+> فارغة حتى يختار المستخدم). عند اختيار مزوّد يُضبط `baseUrl` و`model` من الإعداد الجاهز وتُمسح
+> قائمة الموديلات و`supportsTools`.
 > في شاشة الإعدادات تظهر الموديلات بأسمائها المعروضة (`modelDisplayName` في `ui/src/lib/format.ts`)
 > بدل المعرّفات البرمجية، مع بحث واختيار وإدخال يدوي اختياري.
 
@@ -43,7 +45,7 @@ Keystore على أندرويد) تحت `ai-api-key:{provider_id}` — أي أن 
 
 | الحقل | المعنى |
 | --- | --- |
-| `providerId`, `baseUrl`, `model` | بيانات المزوّد. |
+| `providerId`, `baseUrl`, `model` | بيانات المزوّد (فارغة افتراضياً حتى يختار المستخدم مزوّداً). |
 | `toolMode` | `auto` (افتراضي) / `on` / `off`. |
 | `includeContact` | إشراك رسائل التواصل (افتراضي `false`). |
 | `redactPersonal` | إخفاء الهوية (افتراضي `true`). |
@@ -69,7 +71,7 @@ Keystore على أندرويد) تحت `ai-api-key:{provider_id}` — أي أن 
 | `get_today_briefing` | — | ملخص اليوم: اليوم الحالي، أقرب محاضرة (جارية أو قادمة) مع وقتها ومكانها، أقرب امتحان وكم يوماً بقي له، وأكثر مقرر يحتاج انتباهاً في الغياب — بتوقيت الجهاز. |
 | `evaluate_absence` | — | تقييم الحرمان لكل مقرر مقابل حد الحرمان المحفوظ في الإعدادات: `deprived` فقط عند `percent > threshold` (المساواة ليست حرماناً)، لكل من النظري والعملي على حدة، مع الساعات المسموحة والمتبقية. |
 | `get_announcements` | `limit?` | أحدث إعلانات الكلية الرسمية من موقع الكلية (1–10، الافتراضي 5): العنوان، التصنيف، التاريخ، المقتطف، والنص الكامل إن كان محفوظاً. |
-| `simulate_gpa` | `grades[]` (`course`, `grade`) | حساب تقديري للمعدل الفصلي والتراكمي من درجات افتراضية لمقررات الفصل الحالي بمقياس `gradeScale` الظاهر في النتيجة؛ المقررات غير المعروفة تُتجاهل والقيم خارج `0..100` تُرفض. |
+| `simulate_gpa` | `grades[]` (`course`, `grade`) | حساب تقديري للمعدل الفصلي والتراكمي من درجات افتراضية (0–100) لمقررات الفصل الحالي؛ المقررات غير المعروفة تُتجاهل والقيم خارج `0..100` تُرفض. |
 | `get_contact_messages` | — | رسائل التواصل (تُضاف فقط عند `includeContact=true`). |
 | `sync_now` | — | مزامنة فورية من المنظومة ثم تحديث إعلانات الكلية واستخدام البيانات المحدّثة. |
 | `navigate` | `screen`, `params?` | فتح شاشة في التطبيق. |

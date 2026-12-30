@@ -41,9 +41,9 @@
       <div class="pdf-file">
         <span class="pdf-file-ic"><Icon name="printer" size={17} /></span>
         <div class="pdf-file-info">
-          <span class="pdf-file-name">{res.fileName}</span>
-          <span class="pdf-file-path ltr" title={res.path}>
-            {app.isAndroid ? `Downloads/CIT Student/${res.fileName}` : res.path}
+          <span class="pdf-file-name" dir="auto">{res.fileName}</span>
+          <span class="pdf-file-path ltr" dir="ltr" title={res.path}>
+            {app.isAndroid ? 'Downloads/CIT Student' : res.path}
           </span>
         </div>
       </div>
@@ -68,9 +68,13 @@
     position: fixed;
     inset: 0;
     z-index: 300;
-    display: grid;
-    place-items: center;
-    padding: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: max(16px, env(safe-area-inset-top, 0px)) 16px
+      max(16px, env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     animation: overlay-in 0.18s ease;
   }
   .pdf-backdrop {
@@ -88,6 +92,9 @@
     position: relative;
     z-index: 1;
     width: min(470px, 100%);
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    margin: auto;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -164,7 +171,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     direction: ltr;
+    unicode-bidi: plaintext;
     text-align: left;
+    max-width: 100%;
   }
   .pdf-actions {
     display: flex;
@@ -176,7 +185,36 @@
     width: 100%;
   }
   .pdf-actions .btn {
-    flex: 1 1 140px;
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+  @media (max-width: 480px) {
+    .pdf-overlay {
+      align-items: flex-start;
+    }
+    .pdf-dialog {
+      padding: 22px 18px 18px;
+      border-radius: 20px;
+    }
+    .pdf-icon {
+      width: 52px;
+      height: 52px;
+      border-radius: 16px;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    .pdf-file {
+      padding: 9px 10px;
+    }
+    .pdf-actions {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .pdf-actions .btn {
+      flex: none;
+      width: 100%;
+    }
   }
   @keyframes overlay-in {
     from {

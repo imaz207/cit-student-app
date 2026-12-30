@@ -18,7 +18,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
 
 /**
@@ -39,7 +41,7 @@ class PdfPreviewActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#1F2328"))
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
 
@@ -49,14 +51,32 @@ class PdfPreviewActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#1F2328"))
             setPadding(dp(8), dp(6), dp(8), dp(6))
         }
+        val titleWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(dp(4), 0, dp(4), 0)
+        }
         val title = TextView(this).apply {
-            text = file.name
+            text = "معاينة PDF"
             setTextColor(Color.WHITE)
             textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            maxLines = 1
+            includeFontPadding = false
+        }
+        val subtitle = TextView(this).apply {
+            text = file.name
+            setTextColor(Color.parseColor("#C9D0D8"))
+            textSize = 11f
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            textDirection = View.TEXT_DIRECTION_RTL
+            includeFontPadding = false
+            setPadding(0, dp(2), 0, 0)
         }
+        titleWrap.addView(title)
+        titleWrap.addView(subtitle)
         val shareButton = toolButton("مشاركة") {
             runCatching { ExportedFiles.share(this, file) }
                 .onFailure { Toast.makeText(this, it.message ?: "تعذّرت المشاركة", Toast.LENGTH_SHORT).show() }
@@ -73,7 +93,7 @@ class PdfPreviewActivity : AppCompatActivity() {
             }
         }
         val closeButton = toolButton("إغلاق") { finish() }
-        bar.addView(title)
+        bar.addView(titleWrap)
         bar.addView(shareButton)
         bar.addView(openButton)
         bar.addView(closeButton)
@@ -108,12 +128,15 @@ class PdfPreviewActivity : AppCompatActivity() {
         content.addView(scroll)
         content.addView(progress)
         root.addView(content)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             view.setPadding(0, bars.top, 0, bars.bottom)
             insets
         }
         setContentView(root)
+        WindowInsetsControllerCompat(window, root).isAppearanceLightStatusBars = false
+        ViewCompat.requestApplyInsets(root)
 
         val renderWidth = (resources.displayMetrics.widthPixels - dp(16)).coerceIn(320, 1600)
         worker = Thread {

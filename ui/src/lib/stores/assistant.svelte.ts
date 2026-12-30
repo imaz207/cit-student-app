@@ -47,9 +47,9 @@ export type TimelineItem = UserItem | AssistantItem | ToolItem | ErrorItem;
 
 export function defaultAiSettings(): AiSettings {
   return {
-    providerId: 'token-harbor',
-    baseUrl: 'https://tokenharbor.ai/v1',
-    model: 'deepseek-v4.1-flash:free',
+    providerId: '',
+    baseUrl: '',
+    model: '',
     toolMode: 'auto',
     includeContact: false,
     redactPersonal: true,
@@ -170,6 +170,7 @@ class AssistantStore {
 
   get configured(): boolean {
     return (
+      this.settings.providerId.trim().length > 0 &&
       this.hasApiKey &&
       this.settings.baseUrl.trim().length > 0 &&
       this.settings.model.trim().length > 0

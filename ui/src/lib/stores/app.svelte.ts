@@ -65,6 +65,18 @@ export const SCREEN_TITLES: Record<Screen, string> = {
 const NAV_SCREENS = new Set<string>(Object.keys(SCREEN_TITLES));
 
 export type Theme = 'light' | 'dark';
+export type UiScale = 'normal' | 'large' | 'xlarge' | 'xxlarge';
+
+export const UI_SCALE_OPTIONS: { value: UiScale; label: string; percent: number; scale: number }[] = [
+  { value: 'normal', label: 'عادي', percent: 100, scale: 1 },
+  { value: 'large', label: 'كبير', percent: 110, scale: 1.1 },
+  { value: 'xlarge', label: 'أكبر', percent: 120, scale: 1.2 },
+  { value: 'xxlarge', label: 'ضخم', percent: 130, scale: 1.3 },
+];
+
+export function uiScaleValue(scale: UiScale): number {
+  return UI_SCALE_OPTIONS.find((o) => o.value === scale)?.scale ?? 1;
+}
 
 export interface Toast {
   id: number;
@@ -94,6 +106,7 @@ export interface TimetableFocus {
 }
 
 const THEME_KEY = 'cit.theme';
+const UI_SCALE_KEY = 'cit.uiScale';
 const PHOTO_KEY = 'cit.showPhoto';
 const CHECK_UPDATES_KEY = 'cit.checkUpdates';
 const DISMISSED_UPDATE_KEY = 'cit.dismissedUpdate';
@@ -116,6 +129,8 @@ class AppStore {
   cached = $state<CachedData | null>(null);
   screen = $state<Screen>('dashboard');
   theme = $state<Theme>('light');
+  /** UI scale / font-size preference (remembered on this device). */
+  uiScale = $state<UiScale>('normal');
   /** Whether the profile photo is shown (remembered on this device). */
   showPhoto = $state(true);
   /** Whether the app checks GitHub for a newer release on launch. */
@@ -240,6 +255,7 @@ class AppStore {
   // ------------------------------------------------------------------ init
 
   async init(): Promise<void> {
+    this.applyStoredScale();
     this.applyStoredTheme();
     this.applyStoredPhoto();
     this.applyStoredUpdatePrefs();
@@ -677,6 +693,37 @@ class AppStore {
 
   toggleTheme(): void {
     this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
+  }
+
+  // --------------------------------------------------------------- UI scale
+
+  applyStoredScale(): void {
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(UI_SCALE_KEY);
+    } catch {
+      saved = null;
+    }
+    const valid = UI_SCALE_OPTIONS.some((o) => o.value === saved);
+    this.uiScale = valid ? (saved as UiScale) : 'normal';
+    this.applyScale();
+  }
+
+  applyScale(): void {
+    const root = document.documentElement;
+    root.dataset.uiScale = this.uiScale;
+    root.style.setProperty('--ui-scale', String(uiScaleValue(this.uiScale)));
+  }
+
+  setUiScale(scale: UiScale): void {
+    if (!UI_SCALE_OPTIONS.some((o) => o.value === scale)) return;
+    this.uiScale = scale;
+    try {
+      localStorage.setItem(UI_SCALE_KEY, scale);
+    } catch {
+      /* storage may be unavailable */
+    }
+    this.applyScale();
   }
 
   // ------------------------------------------------------- profile photo

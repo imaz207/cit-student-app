@@ -73,6 +73,14 @@
   let error = $state<string | null>(null);
   let ready = $state(false);
   let showPhoto = $state(true);
+  let viewportMeta: HTMLMetaElement | null = null;
+  let previousViewport: string | null = null;
+
+  // Android WebView prints the page using its current layout width. Pinning the
+  // viewport to the physical A4 content width (at 96 CSS px/inch, minus the
+  // native print margins) makes the printed document fill the page instead of
+  // being scaled down into a narrow column.
+  const androidPrintWidth = (): number => (section === 'timetable' ? 1049 : 721);
   // svelte-ignore state_referenced_locally
   let theme = $state<'light' | 'dark'>(initialTheme(themeOverride));
 
@@ -137,6 +145,16 @@
         } catch {
           showPhoto = true;
         }
+        if (android) {
+          viewportMeta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+          if (viewportMeta) {
+            previousViewport = viewportMeta.getAttribute('content');
+            viewportMeta.setAttribute(
+              'content',
+              `width=${androidPrintWidth()}, initial-scale=1.0`,
+            );
+          }
+        }
         cached = await api.getCached();
       } catch {
         error = 'تعذّر تحميل البيانات لإنشاء المستند.';
@@ -159,7 +177,8 @@
       );
       ready = true;
       await tick();
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // Let the Android WebView re-layout with the A4 viewport before printing.
+      await new Promise((resolve) => setTimeout(resolve, android ? 260 : 100));
       if (android) {
         try {
           const res = await api.printReady(token);
@@ -183,6 +202,9 @@
       el.classList.remove('print-mode', 'print-dark', 'print-light');
     }
     document.documentElement.dataset.theme = initialTheme(null);
+    if (viewportMeta && previousViewport !== null) {
+      viewportMeta.setAttribute('content', previousViewport);
+    }
   });
 
   function gridCol(cell: TimetableCell, total: number): string {
