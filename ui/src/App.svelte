@@ -254,7 +254,7 @@
   }
   .screen-view {
     min-height: 100%;
-    animation: view-in 0.24s cubic-bezier(0.2, 0.75, 0.2, 1) both;
+    animation: view-in 0.24s cubic-bezier(0.2, 0.75, 0.2, 1) backwards;
   }
   .screen-view-chat {
     flex: 1;

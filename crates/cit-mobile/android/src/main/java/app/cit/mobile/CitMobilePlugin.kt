@@ -43,10 +43,6 @@ class CitMobilePlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun load(webView: WebView) {
         webViewRef = webView
-        // Honour the viewport meta width so the print document can pin its
-        // layout to the A4 content width while exporting PDFs.
-        webView.settings.useWideViewPort = true
-        webView.settings.loadWithOverviewMode = true
         Notifier.ensureChannels(activity)
         val host = activity as? AppCompatActivity ?: return
         val callback = object : OnBackPressedCallback(true) {

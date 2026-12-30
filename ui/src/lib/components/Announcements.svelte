@@ -53,6 +53,19 @@
     if (match) detail = match;
   });
 
+  // Render the detail overlay under <body> so it is positioned against the
+  // real viewport instead of the animated/scrollable screen container (which
+  // otherwise breaks position: fixed and hides the dialog off-screen).
+  let overlayEl = $state<HTMLDivElement | null>(null);
+  $effect(() => {
+    const el = overlayEl;
+    if (!el) return;
+    document.body.appendChild(el);
+    return () => {
+      el.remove();
+    };
+  });
+
   function openDetail(a: Announcement): void {
     detail = a;
   }
@@ -216,7 +229,7 @@
 </div>
 
 {#if detail}
-  <div class="ann-overlay" role="presentation">
+  <div class="ann-overlay" role="presentation" bind:this={overlayEl}>
     <button type="button" class="ann-backdrop" onclick={closeDetail} aria-label="إغلاق التفاصيل" tabindex="-1"></button>
     <div class="ann-dialog" role="dialog" aria-modal="true" aria-labelledby="ann-dialog-title">
       <div class="ann-dialog-head">
@@ -476,9 +489,13 @@
     position: fixed;
     inset: 0;
     z-index: 320;
-    display: grid;
-    place-items: center;
-    padding: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: max(16px, env(safe-area-inset-top, 0px)) 16px
+      max(16px, env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     animation: overlay-in 0.18s ease;
   }
   .ann-backdrop {
@@ -496,7 +513,8 @@
     position: relative;
     z-index: 1;
     width: min(640px, 100%);
-    max-height: min(82vh, 720px);
+    max-height: calc(100dvh - 32px);
+    margin: auto;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -579,6 +597,26 @@
     .ann-head {
       flex-direction: column;
       align-items: flex-start;
+    }
+    .ann-overlay {
+      align-items: flex-start;
+    }
+    .ann-dialog {
+      padding: 16px 16px 14px;
+      border-radius: 18px;
+    }
+    .ann-dialog-title {
+      font-size: 16.5px;
+    }
+    .ann-dialog-foot {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .ann-dialog-actions {
+      width: 100%;
+    }
+    .ann-dialog-actions .btn {
+      flex: 1;
     }
   }
 </style>

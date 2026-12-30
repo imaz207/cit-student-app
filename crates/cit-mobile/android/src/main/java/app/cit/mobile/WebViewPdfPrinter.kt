@@ -44,6 +44,7 @@ object WebViewPdfPrinter {
             .setResolution(PrintAttributes.Resolution("cit", "cit", 72, 72))
             .setMinMargins(PrintAttributes.Margins(380, 380, 380, 480))
             .build()
+        webView.invalidate()
         val adapter = webView.createPrintDocumentAdapter("CIT Student")
         adapter.onStart()
         adapter.onLayout(
