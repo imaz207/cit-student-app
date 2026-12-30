@@ -1,18 +1,27 @@
 //! Beautiful PDF export of app screens.
 //!
-//! A hidden WebView window renders the print document (`PrintDoc.svelte`) with
-//! the cached data, signals readiness via [`print_ready`], and WebView2's
-//! `PrintToPdf` writes a real PDF file (with backgrounds and A4 layout) into
-//! `Documents\CIT Student`.
+//! Desktop: a hidden WebView window renders the print document
+//! (`PrintDoc.svelte`) with the cached data, signals readiness via
+//! [`print_ready`], and WebView2's `PrintToPdf` writes a real PDF file (with
+//! backgrounds and A4 layout) into `Documents\CIT Student`.
+//!
+//! Android: the frontend renders `PrintDoc.svelte` in the current WebView
+//! instead (via [`begin_export_pdf`]); when it is ready, [`print_ready`] drives
+//! the WebView's `PrintDocumentAdapter` into a PDF file in app storage and the
+//! native side copies it to `Downloads/CIT Student`. The built-in preview
+//! activity and Android share sheet handle opening/sharing.
 
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::AppHandle;
+#[cfg(not(target_os = "android"))]
+use tauri::Manager;
 
 use crate::error::AppError;
-use crate::state::AppState;
+use crate::state::{AppState, PrintSlot};
 
 /// Sections that have a designed print document.
 pub const PRINTABLE_SECTIONS: &[&str] = &[
@@ -26,12 +35,28 @@ pub const PRINTABLE_SECTIONS: &[&str] = &[
     "result",
 ];
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PdfResult {
     pub path: String,
     pub file_name: String,
     pub section: String,
+}
+
+/// Ticket returned when the Android in-app print document should be shown.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportTicket {
+    pub token: String,
+}
+
+/// Android print target kept in the pending print slot.
+#[derive(Debug, Clone)]
+pub struct PrintTarget {
+    pub path: PathBuf,
+    pub file_name: String,
+    pub section: String,
+    pub landscape: bool,
 }
 
 fn section_label(section: &str) -> &'static str {
@@ -48,7 +73,8 @@ fn section_label(section: &str) -> &'static str {
     }
 }
 
-/// Folder where exported PDFs are stored (`Documents\CIT Student`).
+/// Folder where exported PDFs and calendars are stored.
+#[cfg(not(target_os = "android"))]
 pub fn exports_dir(app: &AppHandle) -> PathBuf {
     let base = app
         .path()
@@ -61,6 +87,14 @@ pub fn exports_dir(app: &AppHandle) -> PathBuf {
                 .join("cit-student-app")
         });
     base.join("CIT Student")
+}
+
+/// App-private exports folder (mapped by the plugin's `FileProvider`).
+#[cfg(target_os = "android")]
+pub fn exports_dir(_app: &AppHandle) -> PathBuf {
+    cit_mobile::files_dir()
+        .map(|dir| dir.join("cit-exports"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("cit-exports"))
 }
 
 fn sanitize_file_part(raw: &str) -> String {
@@ -88,27 +122,169 @@ fn unique_path(dir: &Path, stem: &str) -> PathBuf {
     candidate
 }
 
+fn export_stem(section: &str, term: &str, now: chrono::DateTime<chrono::Local>) -> String {
+    sanitize_file_part(&format!(
+        "{} - {} - {}",
+        section_label(section),
+        term,
+        now.format("%Y-%m-%d")
+    ))
+}
+
+#[cfg(not(target_os = "android"))]
 fn clear_print_slot(state: &AppState, token: &str) {
     let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.as_ref().is_some_and(|(t, _)| t == token) {
+    if slot.as_ref().is_some_and(|s| s.token == token) {
         *slot = None;
     }
 }
 
-/// Called by the hidden print document once fonts and data are rendered.
+/// Called by the print document once fonts and data are rendered.
+///
+/// Desktop: wakes the hidden export window and returns `None`. Android:
+/// renders the in-app print document to a PDF and returns the saved file.
 #[tauri::command]
-pub async fn print_ready(state: tauri::State<'_, AppState>, token: String) -> Result<(), AppError> {
-    let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
-    let matches = slot.as_ref().is_some_and(|(t, _)| *t == token);
-    if matches {
-        if let Some((_, tx)) = slot.take() {
-            let _ = tx.send(());
+pub async fn print_ready(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    token: String,
+) -> Result<Option<PdfResult>, AppError> {
+    #[cfg(target_os = "android")]
+    {
+        use cit_mobile::CitMobileExt;
+        let target = {
+            let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
+            match slot.as_ref() {
+                Some(pending) if pending.token == token => {
+                    slot.take().and_then(|pending| pending.target)
+                }
+                _ => None,
+            }
+        };
+        let Some(target) = target else {
+            return Ok(None);
+        };
+        let payload = serde_json::json!({
+            "path": target.path.to_string_lossy(),
+            "landscape": target.landscape,
+        });
+        match app
+            .cit_mobile()
+            .run_async::<serde_json::Value>("renderPdf", payload)
+            .await
+        {
+            Ok(_) => Ok(Some(PdfResult {
+                path: target.path.to_string_lossy().to_string(),
+                file_name: target.file_name,
+                section: target.section,
+            })),
+            Err(message) => {
+                let _ = std::fs::remove_file(&target.path);
+                Err(AppError::new(
+                    "pdf_failed",
+                    format!("تعذّر إنشاء ملف PDF: {message}"),
+                ))
+            }
         }
     }
-    Ok(())
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
+        let matches = slot.as_ref().is_some_and(|s| s.token == token);
+        if matches {
+            if let Some(pending) = slot.take() {
+                if let Some(tx) = pending.notify {
+                    let _ = tx.send(());
+                }
+            }
+        }
+        Ok(None)
+    }
 }
 
-/// Render `section` in a hidden window and save it as a branded PDF.
+/// Android: reserve a PDF target and return the token that starts the in-app
+/// print document in `PrintDoc.svelte`.
+#[tauri::command]
+pub async fn begin_export_pdf(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    section: String,
+    theme: Option<String>,
+) -> Result<ExportTicket, AppError> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = theme;
+        if state.is_locked() {
+            return Err(AppError::new(
+                "locked",
+                "التطبيق مقفل. أدخل رمز القفل للمتابعة.",
+            ));
+        }
+        if !PRINTABLE_SECTIONS.contains(&section.as_str()) {
+            return Err(AppError::new(
+                "invalid_input",
+                "هذا القسم لا يدعم التصدير إلى PDF.",
+            ));
+        }
+        let startup = state.cit.startup_state()?;
+        if startup.account_id.is_none() {
+            return Err(AppError::new(
+                "no_account",
+                "لا يوجد حساب محفوظ. سجّل الدخول أولاً.",
+            ));
+        }
+        let term = startup
+            .cached
+            .as_ref()
+            .and_then(|c| c.dashboard.as_ref())
+            .map(|d| d.profile.term.clone())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_default();
+        let dir = exports_dir(&app);
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| AppError::new("pdf_failed", format!("تعذّر تجهيز مجلد المستندات: {e}")))?;
+        let stem = export_stem(&section, &term, chrono::Local::now());
+        let path = unique_path(&dir, &stem);
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let target = PrintTarget {
+            path,
+            file_name,
+            section: section.clone(),
+            landscape: section == "timetable",
+        };
+        let token = uuid::Uuid::new_v4().to_string();
+        {
+            let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_some() {
+                return Err(AppError::new(
+                    "busy",
+                    "هناك عملية تصدير قيد التنفيذ. انتظر اكتمالها.",
+                ));
+            }
+            *slot = Some(PrintSlot {
+                token: token.clone(),
+                notify: None,
+                target: Some(target),
+            });
+        }
+        Ok(ExportTicket { token })
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, state, section, theme);
+        Err(AppError::new(
+            "unsupported",
+            "هذا الأمر متاح على أندرويد فقط.",
+        ))
+    }
+}
+
+/// Render `section` in a hidden window and save it as a branded PDF (desktop).
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn export_pdf(
     app: AppHandle,
@@ -119,13 +295,31 @@ pub async fn export_pdf(
     export_pdf_inner(app, &state, section, theme).await
 }
 
+/// Android builds use [`begin_export_pdf`] + [`print_ready`] instead.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn export_pdf(
+    _app: AppHandle,
+    _state: tauri::State<'_, AppState>,
+    _section: String,
+    _theme: Option<String>,
+) -> Result<PdfResult, AppError> {
+    Err(AppError::new(
+        "unsupported",
+        "استخدم التصدير المدمج على أندرويد.",
+    ))
+}
+
 /// Core implementation of [`export_pdf`] (also used by the dev probe example).
+#[cfg(not(target_os = "android"))]
 pub async fn export_pdf_inner(
     app: AppHandle,
     state: &AppState,
     section: String,
     theme: Option<String>,
 ) -> Result<PdfResult, AppError> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+
     if state.is_locked() {
         return Err(AppError::new(
             "locked",
@@ -150,7 +344,11 @@ pub async fn export_pdf_inner(
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     {
         let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
-        *slot = Some((token.clone(), tx));
+        *slot = Some(PrintSlot {
+            token: token.clone(),
+            notify: Some(tx),
+            target: None,
+        });
     }
 
     let label = format!("print-{}", &token[..8]);
@@ -210,12 +408,7 @@ pub async fn export_pdf_inner(
             format!("تعذّر إنشاء مجلد المستندات: {e}"),
         ));
     }
-    let stem = sanitize_file_part(&format!(
-        "{} - {} - {}",
-        section_label(&section),
-        term,
-        now.format("%Y-%m-%d")
-    ));
+    let stem = export_stem(&section, &term, now);
     let path = unique_path(&dir, &stem);
     let landscape = section == "timetable";
 
@@ -261,29 +454,79 @@ pub async fn export_pdf_inner(
     }
 }
 
-/// Open an exported PDF (only files inside our exports folder are allowed).
-#[tauri::command]
-pub async fn open_exported_file(app: AppHandle, path: String) -> Result<(), AppError> {
-    let dir = exports_dir(&app);
+/// Validates that `path` is an exported PDF or `.ics` file inside our exports
+/// folder.
+fn validated_export_path(app: &AppHandle, path: &str) -> Result<PathBuf, AppError> {
+    let dir = exports_dir(app);
     let canonical_dir = std::fs::canonicalize(&dir)
         .map_err(|_| AppError::new("not_found", "ملف PDF غير موجود."))?;
-    let canonical = std::fs::canonicalize(PathBuf::from(&path))
+    let canonical = std::fs::canonicalize(PathBuf::from(path))
         .map_err(|_| AppError::new("not_found", "ملف PDF غير موجود."))?;
-    let is_pdf = canonical
+    let is_allowed = canonical
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-    if !canonical.starts_with(&canonical_dir) || !is_pdf {
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf") || e.eq_ignore_ascii_case("ics"));
+    if !canonical.starts_with(&canonical_dir) || !is_allowed {
         return Err(AppError::new("invalid_input", "مسار الملف غير صالح."));
     }
+    Ok(canonical)
+}
+
+/// Open an exported PDF/ICS file (only files inside our exports folder are
+/// allowed). Android opens PDFs in the in-app preview activity.
+#[tauri::command]
+pub async fn open_exported_file(app: AppHandle, path: String) -> Result<(), AppError> {
+    let canonical = validated_export_path(&app, &path)?;
     #[cfg(windows)]
     {
         std::process::Command::new("explorer.exe")
             .arg(&canonical)
             .spawn()
             .map_err(|e| AppError::new("pdf_failed", format!("تعذّر فتح الملف: {e}")))?;
+        Ok(())
     }
-    Ok(())
+    #[cfg(target_os = "android")]
+    {
+        use cit_mobile::CitMobileExt;
+        let payload = serde_json::json!({ "path": canonical.to_string_lossy() });
+        app.cit_mobile()
+            .run_async::<serde_json::Value>("openExported", payload)
+            .await
+            .map_err(|e| AppError::new("pdf_failed", format!("تعذّر فتح الملف: {e}")))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "android")))]
+    {
+        let _ = (app, canonical);
+        Err(AppError::new(
+            "unsupported",
+            "فتح الملف غير مدعوم على هذا النظام.",
+        ))
+    }
+}
+
+/// Share an exported PDF/ICS file with another app (Android share sheet).
+#[tauri::command]
+pub async fn share_exported_file(app: AppHandle, path: String) -> Result<(), AppError> {
+    let canonical = validated_export_path(&app, &path)?;
+    #[cfg(target_os = "android")]
+    {
+        use cit_mobile::CitMobileExt;
+        let payload = serde_json::json!({ "path": canonical.to_string_lossy() });
+        app.cit_mobile()
+            .run_async::<serde_json::Value>("shareExported", payload)
+            .await
+            .map_err(|e| AppError::new("pdf_failed", format!("تعذّرت مشاركة الملف: {e}")))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, canonical);
+        Err(AppError::new(
+            "unsupported",
+            "المشاركة متاحة على أندرويد فقط.",
+        ))
+    }
 }
 
 /// Print the given WebView to a PDF file using WebView2's `PrintToPdf`.

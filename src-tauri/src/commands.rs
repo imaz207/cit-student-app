@@ -31,7 +31,9 @@ use crate::error::AppError;
 use crate::reminders::{self, RemindersSettings};
 use crate::security::{self, SecurityStatus};
 use crate::state::{ActiveTurn, AppState, EVENT_ASSISTANT, EVENT_SYNC};
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_opener::OpenerExt;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -176,13 +178,15 @@ pub async fn login(
             "رقم القيد أو كلمة المرور غير صحيحة.",
         ));
     }
-    let _guard = state.sync_lock.lock().await;
+    let _guard = crate::state::sync_lock().lock().await;
     let emitter = app.clone();
     let progress = move |ev: SyncEvent| {
         let _ = emitter.emit(EVENT_SYNC, &ev);
     };
     let report = state.cit.sign_in(sid, &password, Some(&progress)).await?;
     let startup = state.cit.startup_state()?;
+    #[cfg(target_os = "android")]
+    crate::android_bg::refresh_schedule(state.inner());
     Ok(LoginResult {
         report,
         cached: startup.cached.unwrap_or_default(),
@@ -201,7 +205,7 @@ pub async fn login_saved(
     if !valid_account_id(&account_id) {
         return Err(AppError::new("invalid_input", "معرّف الحساب غير صالح."));
     }
-    let _guard = state.sync_lock.lock().await;
+    let _guard = crate::state::sync_lock().lock().await;
     let emitter = app.clone();
     let progress = move |ev: SyncEvent| {
         let _ = emitter.emit(EVENT_SYNC, &ev);
@@ -211,6 +215,8 @@ pub async fn login_saved(
         .sign_in_saved(&account_id, Some(&progress))
         .await?;
     let startup = state.cit.startup_state()?;
+    #[cfg(target_os = "android")]
+    crate::android_bg::refresh_schedule(state.inner());
     Ok(LoginResult {
         report,
         cached: startup.cached.unwrap_or_default(),
@@ -224,7 +230,7 @@ pub async fn sync_now(
 ) -> Result<Option<SyncReport>, AppError> {
     ensure_unlocked(&state)?;
     let report = {
-        let _guard = state.sync_lock.lock().await;
+        let _guard = crate::state::sync_lock().lock().await;
         let emitter = app.clone();
         let progress = move |ev: SyncEvent| {
             let _ = emitter.emit(EVENT_SYNC, &ev);
@@ -233,9 +239,11 @@ pub async fn sync_now(
     };
     // Refresh public announcements best-effort alongside the portal sync.
     {
-        let _guard = state.announcements_lock.lock().await;
+        let _guard = crate::state::announcements_lock().lock().await;
         let _ = state.announcements.sync().await;
     }
+    #[cfg(target_os = "android")]
+    crate::android_bg::refresh_schedule(state.inner());
     Ok(report)
 }
 
@@ -243,6 +251,8 @@ pub async fn sync_now(
 pub async fn logout(state: State<'_, AppState>) -> Result<(), AppError> {
     ensure_unlocked(&state)?;
     state.cit.sign_out().await?;
+    #[cfg(target_os = "android")]
+    crate::android_bg::refresh_schedule(state.inner());
     Ok(())
 }
 
@@ -262,6 +272,8 @@ pub async fn forget_account(
         return Err(AppError::new("invalid_input", "معرّف الحساب غير صالح."));
     }
     state.cit.forget_account(&account_id)?;
+    #[cfg(target_os = "android")]
+    crate::android_bg::refresh_schedule(state.inner());
     Ok(())
 }
 
@@ -427,9 +439,7 @@ pub async fn assistant_send(
 
     let cit = state.cit.clone();
     let assistant = state.assistant.clone();
-    let sync_lock = state.sync_lock.clone();
     let announcements = state.announcements.clone();
-    let announcements_lock = state.announcements_lock.clone();
     let (tx, mut rx) = mpsc::unbounded_channel::<AiEvent>();
 
     let app_for_task = app.clone();
@@ -455,9 +465,7 @@ pub async fn assistant_send(
             cit,
             account_id.clone(),
             app_for_task.clone(),
-            sync_lock,
             announcements,
-            announcements_lock,
             screen_context,
         ));
         assistant
@@ -513,26 +521,20 @@ pub async fn announcements_sync(
     state: State<'_, AppState>,
 ) -> Result<AnnouncementSyncResult, AppError> {
     ensure_unlocked(&state)?;
-    let _guard = state.announcements_lock.lock().await;
+    let _guard = crate::state::announcements_lock().lock().await;
     Ok(state.announcements.sync().await?)
 }
 
 /// Open an announcement on the official college website in the default browser.
 #[tauri::command]
-pub async fn announcements_open(id: i64) -> Result<(), AppError> {
+pub async fn announcements_open(app: AppHandle, id: i64) -> Result<(), AppError> {
     if !(1..=1_000_000_000).contains(&id) {
         return Err(AppError::new("invalid_input", "رقم الإعلان غير صالح."));
     }
     let url = cit_core::parsers::announcement_url(id);
-    #[cfg(windows)]
-    {
-        std::process::Command::new("explorer.exe")
-            .arg(&url)
-            .spawn()
-            .map_err(|e| AppError::new("open_failed", format!("تعذّر فتح الرابط: {e}")))?;
-    }
-    let _ = url;
-    Ok(())
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| AppError::new("open_failed", "تعذّر فتح الرابط في المتصفح."))
 }
 
 // ------------------------------------------------------------------- study
@@ -635,18 +637,37 @@ pub async fn reminders_settings_set(
     settings: RemindersSettings,
 ) -> Result<RemindersSettings, AppError> {
     ensure_unlocked(&state)?;
+    #[cfg(target_os = "android")]
+    let was_enabled = reminders::load_settings(&state.cit.store).enabled;
     let saved = reminders::save_settings(&state.cit.store, &settings)?;
-    let autolaunch = app.autolaunch();
-    if saved.autostart {
-        autolaunch.enable().map_err(|e| {
+    #[cfg(not(target_os = "android"))]
+    {
+        let autolaunch = app.autolaunch();
+        if saved.autostart {
+            autolaunch.enable().map_err(|e| {
+                AppError::new(
+                    "autostart_failed",
+                    format!("تعذّر تفعيل بدء التشغيل التلقائي مع ويندوز: {e}"),
+                )
+            })?;
+        } else {
+            // Removing a value that was never created is harmless; ignore errors.
+            let _ = autolaunch.disable();
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = &app;
+        cit_mobile::background_sync_set_enabled(saved.enabled).map_err(|e| {
             AppError::new(
-                "autostart_failed",
-                format!("تعذّر تفعيل بدء التشغيل التلقائي مع ويندوز: {e}"),
+                "reminders_failed",
+                format!("تعذّر تحديث جدولة التذكيرات: {e}"),
             )
         })?;
-    } else {
-        // Removing a value that was never created is harmless; ignore errors.
-        let _ = autolaunch.disable();
+        if saved.enabled && !was_enabled {
+            let _ = cit_mobile::background_sync_trigger_now();
+        }
+        crate::android_bg::refresh_schedule(state.inner());
     }
     Ok(saved)
 }
@@ -654,7 +675,21 @@ pub async fn reminders_settings_set(
 #[tauri::command]
 pub async fn reminder_test(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
     ensure_unlocked(&state)?;
-    reminders::send_test(&app);
+    #[cfg(not(target_os = "android"))]
+    {
+        reminders::send_test(&app);
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = &app;
+        cit_mobile::notify_now(
+            9999,
+            crate::schedule::CHANNEL_REMINDERS,
+            "تطبيق الطالب — تجربة",
+            "التنبيهات تعمل بنجاح. سنخبرك بالمحاضرات والامتحانات والإعلانات الجديدة.",
+        )
+        .map_err(|e| AppError::new("notify_failed", format!("تعذّر إظهار الإشعار: {e}")))?;
+    }
     Ok(())
 }
 
@@ -739,6 +774,93 @@ pub async fn security_lock(state: State<'_, AppState>) -> Result<SecurityStatus,
         has_pin,
         locked: has_pin,
     })
+}
+
+// ------------------------------------------------------------- android
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeInfo {
+    pub platform: String,
+    pub version: String,
+}
+
+#[tauri::command]
+pub async fn runtime_info() -> Result<RuntimeInfo, AppError> {
+    Ok(RuntimeInfo {
+        platform: if cfg!(target_os = "android") {
+            "android".to_string()
+        } else {
+            "windows".to_string()
+        },
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    })
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderPermissionResult {
+    pub notifications: bool,
+    pub exact_alarm: bool,
+}
+
+/// Requests notification + exact-alarm permissions on Android (called only
+/// when the user turns reminders on). No-op on Windows.
+#[tauri::command]
+pub async fn android_request_reminder_permissions(
+    app: AppHandle,
+) -> Result<ReminderPermissionResult, AppError> {
+    #[cfg(target_os = "android")]
+    {
+        use cit_mobile::CitMobileExt;
+        let notif: serde_json::Value = app
+            .cit_mobile()
+            .run_async("requestNotificationPermission", serde_json::json!({}))
+            .await
+            .map_err(|e| {
+                AppError::new("permission_failed", format!("تعذّر طلب إذن الإشعارات: {e}"))
+            })?;
+        let notifications = notif
+            .get("granted")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let exact: serde_json::Value = app
+            .cit_mobile()
+            .run_async("requestExactAlarmPermission", serde_json::json!({}))
+            .await
+            .unwrap_or_else(|_| serde_json::json!({ "exact": true }));
+        let exact_alarm = exact.get("exact").and_then(|v| v.as_bool()).unwrap_or(true);
+        Ok(ReminderPermissionResult {
+            notifications,
+            exact_alarm,
+        })
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(ReminderPermissionResult {
+            notifications: true,
+            exact_alarm: true,
+        })
+    }
+}
+
+/// Moves the Android task to the background from the root screen (back button).
+#[tauri::command]
+pub async fn android_exit_app(app: AppHandle) -> Result<(), AppError> {
+    #[cfg(target_os = "android")]
+    {
+        use cit_mobile::CitMobileExt;
+        app.cit_mobile()
+            .run_async::<serde_json::Value>("exitApp", serde_json::json!({}))
+            .await
+            .map_err(|e| AppError::new("exit_failed", format!("تعذّر إغلاق التطبيق: {e}")))?;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

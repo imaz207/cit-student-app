@@ -2,8 +2,8 @@
 <#
 .SYNOPSIS
   Builds the CIT Student release (Windows x64), creates the NSIS installer, and
-  collects the distribution artifacts (installer + portable exe + SHA256SUMS.txt)
-  in release\v<version>.
+  collects the distribution artifacts (installer + portable exe + optional
+  universal Android APK + SHA256SUMS.txt) in release\v<version>.
 
 .DESCRIPTION
   Run from anywhere in the repository:
@@ -11,17 +11,26 @@
       powershell -ExecutionPolicy Bypass -File scripts\package.ps1
 
   Checks (svelte-check, cargo test, clippy) run first. Releases are unsigned by
-  project decision; Windows SmartScreen may warn on first run.
+  project decision; Windows SmartScreen may warn on first run. Pass -Android to
+  also build the signed universal Android APK (requires Android SDK/NDK/JDK 17
+  and the local keystore from scripts\android-keystore.ps1). See
+  docs\PACKAGING.md.
 
 .PARAMETER SkipChecks
   Skip svelte-check, cargo test and clippy (faster local packaging).
 
+.PARAMETER Android
+  Also build the signed universal Android APK and include it in the release
+  folder and SHA256SUMS.txt.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -SkipChecks
+  powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Android
 #>
 [CmdletBinding()]
 param(
-    [switch]$SkipChecks
+    [switch]$SkipChecks,
+    [switch]$Android
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,6 +91,17 @@ if (-not $SkipChecks) {
 Write-Step 'Building the release binary and NSIS installer (LTO; may take several minutes)'
 Invoke-Checked { npm --prefix ui run tauri -- build } 'tauri build'
 
+$androidApkSource = $null
+if ($Android) {
+    Write-Step 'Building the universal Android APK (signed locally; may take several minutes)'
+    $androidScript = Join-Path $root 'scripts\android-build.ps1'
+    Invoke-Checked { & powershell -NoProfile -ExecutionPolicy Bypass -File $androidScript -SkipChecks -NoCopy } 'android-build.ps1'
+    $androidApkSource = Join-Path $root 'src-tauri\gen\android\app\build\outputs\apk\universal\release\app-universal-release.apk'
+    if (-not (Test-Path -LiteralPath $androidApkSource)) {
+        Stop-Packaging "Universal Android APK not found at $androidApkSource"
+    }
+}
+
 # ------------------------------------------------------------- artifacts
 $releaseExe = Join-Path $root 'target\release\cit-student-app.exe'
 $nsisDir = Join-Path $root 'target\release\bundle\nsis'
@@ -109,10 +129,17 @@ $portableName = "CIT-Student_${version}_x64-portable.exe"
 $portableOut = Join-Path $outDir $portableName
 Copy-Item -LiteralPath $installer.FullName -Destination $installerOut -Force
 Copy-Item -LiteralPath $releaseExe -Destination $portableOut -Force
+$artifacts = @($installerOut, $portableOut)
+$apkName = "CIT-Student_${version}_universal.apk"
+if ($androidApkSource) {
+    $apkOut = Join-Path $outDir $apkName
+    Copy-Item -LiteralPath $androidApkSource -Destination $apkOut -Force
+    $artifacts += $apkOut
+}
 
 Write-Step 'Collecting artifacts and SHA-256 checksums'
 $sumLines = @()
-foreach ($file in @($installerOut, $portableOut)) {
+foreach ($file in $artifacts) {
     $item = Get-Item -LiteralPath $file
     $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
     $sumLines += "$hash  $($item.Name)"
@@ -133,5 +160,6 @@ Write-Host ""
 Write-Host "Release artifacts are in: $outDir" -ForegroundColor Green
 Write-Host "  - $installerName  ->  release\v$version\"
 Write-Host "  - $portableName"
+if ($androidApkSource) { Write-Host "  - $apkName" }
 Write-Host "  - SHA256SUMS.txt"
 Write-Host 'Note: the installer is unsigned (project decision) - Windows SmartScreen may warn on first run.' -ForegroundColor DarkYellow

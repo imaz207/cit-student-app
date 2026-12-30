@@ -20,7 +20,10 @@
         erp.cit.edu.ly (HTTPS) · cit.edu.ly (HTTPS، إعلانات عامة)     أي مزوّد OpenAI-compatible (HTTPS)
 ```
 
-`cit-core` و`cit-ai` مستقلان تماماً عن Tauri ويمكن تشغيلهما من `cit-cli` والاختبارات.
+`cit-core` و`cit-ai` مستقلان تماماً عن Tauri ويمكن تشغيلهما من `cit-cli` والاختبارات. على أندرويد
+يُضاف `crates/cit-mobile` كإضافة Tauri محلية (Kotlin + Rust) توفّر مخزن الأسرار وجدولة الخلفية
+والإشعارات والطباعة والتكامل مع دورة حياة النشاط، بينما تبقى كل منطق الشبكة والبيانات في
+`cit-core`/`cit-ai` و`src-tauri`.
 
 ## cit-core
 
@@ -35,13 +38,14 @@
 | `ics.rs` | توليد ملفات التقويم `.ics` للجدول والامتحانات وكتابتها بأسماء فريدة. |
 | `store.rs` | SQLite (WAL) عبر `rusqlite`: `meta`, `accounts`, `snapshots`, `section_status`, `photos`, `settings`, `chat_conversations`, `chat_messages`, `announcements`. |
 | `sync.rs` | `SyncEngine`: جلب كل الأقسام الثمانية بالتوازي المنطقي مع حالات لكل قسم، إعادة تسجيل دخول واحدة عند انتهاء الجلسة، إيقاف مبكر عند انقطاع الشبكة. |
-| `secrets.rs` | `SecretStore` + `WindowsSecretStore` (Windows Credential Manager) + `MemorySecretStore` للاختبارات. `Credentials` تُصفَّر من الذاكرة عند الإسقاط (`zeroize`). |
+| `secrets.rs` | `SecretStore` + `WindowsSecretStore` (Windows Credential Manager، Windows فقط) + `MemorySecretStore` للاختبارات. على أندرويد تُنفَّذ الواجهة نفسها في `cit-mobile` عبر `AndroidSecretStore` (Android Keystore). `Credentials` تُصفَّر من الذاكرة عند الإسقاط (`zeroize`). |
 | `service.rs` | `CitService`: واجهة عالية المستوى (`sign_in`, `sync_last`, `sync_now`, `cached_data`, `startup_state`, `sign_out`, `forget_account`, حفظ/قراءة مفتاح AI). |
 | `error.rs` | `CoreError` برسائل عربية مناسبة للمستخدم ورمز ثابت `code()`. |
 
 ### مفاتيح الأسرار
 
-اسم الخدمة في Windows Credential Manager: `cit-student-app`، والمفاتيح:
+أسماء الخدمة في Windows Credential Manager (`cit-student-app`) وفي تخزين Android المشفّر هي
+المفاتيح نفسها:
 
 - `erp-password:{account_id}` — كلمة مرور المنظومة (لإعادة تسجيل الدخول التلقائي).
 - `erp-session:{account_id}` — كوكي جلسة `PHPSESSID`.
@@ -82,22 +86,44 @@
   - `role = tool`: نتيجة أداة (`name`, `tool_call_id`)، و`meta_json = { args, ok, summary }`.
 - عند حذف حساب تُحذف محادثاته ورسائله (`clear_account_data`).
 
-## src-tauri (Tauri 2)
+## cit-mobile (إضافة Tauri محلية لأندرويد)
 
 | الملف | المسؤولية |
 | --- | --- |
-| `lib.rs` | بناء التطبيق: فتح SQLite في `%LOCALAPPDATA%\cit-student-app\cit.db`، إنشاء `CitService` و`AssistantService` و`AnnouncementService`، تهيئة القفل إن وُجد PIN، إضافة `single-instance` و`notification` و`autostart`، إنشاء أيقونة علبة النظام (إظهار/تحديث البيانات/خروج)، تشغيل حلقة التذكيرات، وإخفاء النافذة إلى علبة النظام عند الإغلاق إن كانت التذكيرات مفعّلة. |
-| `state.rs` | `AppState { cit, assistant, announcements, sync_lock, announcements_lock, locked, active_turn, print_ready }`: قفل مزامنة واحد يمنع تداخل `login`/`sync_now`، قفل مستقل لمزامنة الإعلانات، `locked` (ذرّي) يرفض أوامر البيانات أثناء قفل PIN، `ActiveTurn { id, cancel }` لدور مساعد واحد في كل مرة، و`print_ready` لقناة تزامن نافذة الطباعة المخفية. |
-| `commands.rs` | أوامر IPC الرقيقة + بث الأحداث عبر `AppHandle::emit`، مع `ensure_unlocked` لحماية أوامر البيانات أثناء القفل. |
+| `Cargo.toml` + `build.rs` | `tauri-plugin` يربط مشروع Android المكتبة `:cit-mobile` ويصدّر مسارها إلى Gradle؛ الاسم `links = "cit-mobile"`. |
+| `src/jni_util.rs` | مساعدات JNI: إرفاق الخيط الحالي بـ JavaVM، حل الصنف عبر `Context.getClassLoader().loadClass` (يعمل من أي خيط أصلي لا من خيط التطبيق فقط). |
+| `src/secret_store.rs` | `AndroidSecretStore` ينفّذ `SecretStore` وينادي `app.cit.mobile.SecretStore` (AES-256-GCM بمفتاح Android Keystore + IV عشوائي في SharedPreferences خاصة). |
+| `src/android.rs` | `CitMobile<R>` يغلّف `PluginHandle` لأوامر Kotlin غير المتزامنة (`renderPdf`, `openExported`, `shareExported`, طلب أذونات الإشعارات/المنبهات الدقيقة، `exitApp`)، ودوال JNI مباشرة لجدولة المنبهات/WorkManager وإشعارات الاختبار. |
+| `src/desktop.rs` | كعبور فارغ لبناء Windows حتى يعتمد `src-tauri` على الحزمة على كل المنصات. |
+| Kotlin `CitMobilePlugin` | hooks دورة الحياة: `FLAG_SECURE` عند `onPause`/إزالته عند `onResume`، `NativeBridge.onStop/onResume` للقفل وإعادة الجدولة، زر الرجوع عبر `OnBackPressedCallback`، تسجيل مستمع إذن الإشعارات دون `LifecycleOwner`، و`renderPdf` (WebView → PDF). |
+| Kotlin `SecretStore` | `get/set/delete` ثابتة لـ Rust؛ تُعيد `null` بأمان إذا أُبطل مفتاح Keystore. |
+| Kotlin `ReminderScheduler` + `ReminderReceiver` | استبدال مجموعة منبهات AlarmManager بدقة (`setExactAndAllowWhileIdle` عند توفر الإذن وإلا `setAndAllowWhileIdle`)، وإلغاء القديمة عبر معرّفاتها المحفوظة؛ مستقبل إشعارات محلي. |
+| Kotlin `BackgroundSyncWorker` + `BackgroundSyncScheduler` + `BootReceiver` | عامل WorkManager دوري (كل ساعتين تقريباً مع قيد الشبكة) وعامل فوري بعد الإقلاع/تغيّر الوقت؛ ينادي `NativeBridge.runBackgroundSync(online)` في Rust ثم يطبّق الإشعارات والجدول المستلمين. |
+| Kotlin `Notifier` | قناتان (تذكيرات/تحديثات) بإشعارات عامة `VISIBILITY_PUBLIC` وأيقونة إشعار مخصصة. |
+| Kotlin `WebViewPdfPrinter` + `CitPrintCallbacks` | يدفع `WebView.createPrintDocumentAdapter` لكتابة PDF مباشرة (بلا حوار الطباعة)؛ استدعاءات `LayoutResultCallback`/`WriteResultCallback` تُنفَّذ عبر أصناف مساعدة في حزمة `android.print` لأن مُنشئيها غير عامين. |
+| Kotlin `PdfPreviewActivity` + `ExportedFiles` + `DownloadsWriter` | معاينة PDF داخل التطبيق عبر `PdfRenderer` مع أزرار مشاركة/فتح، مشاركة/فتح ملفات `cit-exports` عبر FileProvider التطبيق، ونسخ PDF إلى `Downloads/CIT Student` عبر MediaStore (أو مجلد التطبيق على API < 29). |
+| `NativeBridge` | دوال `external` تُنفَّذ في `src-tauri/src/android_bg.rs`: `onBackground`, `onForeground`, `onBackPressed`, `runBackgroundSync(context, online)`. يُمرَّر `Context` من العامل الخلفي ويُخزَّن مع مؤشر `JavaVM` في `cit-mobile` كمرجع عام (global ref) ليعمل JNI ومخزن الأسرار في عملية باردة بلا Activity (WorkManager/BootReceiver) حيث لا يكون `ndk_context` مهيأً؛ وفي عملية التطبيق العادية يُخزَّن السياق من `ndk_context` أثناء تهيئة الإضافة. |
+
+## src-tauri (Tauri 2 — Windows وأندرويد)
+
+| الملف | المسؤولية |
+| --- | --- |
+| `lib.rs` | بناء التطبيق: فتح SQLite في `%LOCALAPPDATA%\cit-student-app\cit.db` على Windows أو `files/cit.db` على أندرويد، إنشاء `CitService` و`AssistantService` و`AnnouncementService`، اختيار `WindowsSecretStore`/`AndroidSecretStore`، تهيئة القفل إن وُجد PIN. على Windows: `single-instance` و`notification` و`autostart` وعلبة النظام وحلقة التذكيرات وإخفاء النافذة عند الإغلاق مع تفعيل التذكيرات. على أندرويد: تسجيل `cit_mobile`، مزامنة جدولة WorkManager مع الإعدادات، وتهيئة جدول AlarmManager. |
+| `state.rs` | `AppState { cit, assistant, announcements, locked, active_turn, print_ready }` مع أقفال عملية مشتركة (`sync_lock()`/`announcements_lock()`) بين الواجهة والعامل الخلفي؛ `locked` (ذرّي) يرفض أوامر البيانات أثناء قفل PIN، `ActiveTurn { id, cancel }` لدور مساعد واحد، و`print_ready` (قناة `oneshot` على Windows أو هدف طباعة على أندرويد). |
+| `commands.rs` | أوامر IPC الرقيقة + بث الأحداث عبر `AppHandle::emit`، مع `ensure_unlocked` لحماية أوامر البيانات أثناء القفل، وأوامر `runtime_info` و`android_request_reminder_permissions` و`android_exit_app`. |
 | `backend.rs` | `TauriBackend` ينفّذ `ToolBackend`: `cached_data` من الذاكرة، `sync_now` يبث `sync-event`، `navigate` يبث حدث `navigate`، ويوفّر `screen_context` و`study_settings` و`announcements` (من الذاكرة/المخزن). |
-| `calendar.rs` | تصدير الجدول والامتحانات إلى `.ics` في `Documents\CIT Student` (اسم فريد بلا كتابة فوق الموجود). |
-| `reminders.rs` | التذكيرات والمزامنة الخلفية الاختيارية: حلقة كل 30 ثانية للفحوص المحلية (محاضرة قبل 10 دقائق، امتحان مساء اليوم السابق من 18:00 وصباح الامتحان من 07:00) ومزامنة خلفية كل ساعة للمنظومة والإعلانات مع كشف التغيّر وإشعارات عامة؛ لا يعمل شيء أثناء القفل، ومنع التكرار بمفاتيح تُنظَّف بعد 30 يوماً، وخط أساس صامت عند أول تشغيل. |
+| `calendar.rs` | تصدير الجدول والامتحانات إلى `.ics` في مجلد التصدير (`Documents\CIT Student` على Windows، `cit-exports` الخاص على أندرويد) باسم فريد بلا كتابة فوق الموجود. |
+| `reminders.rs` | إعدادات التذكيرات المشتركة + حلقة Windows كل 30 ثانية للفحوص المحلية (محاضرة قبل 10 دقائق، امتحان مساء اليوم السابق من 18:00 وصباح الامتحان من 07:00) ومزامنة خلفية كل ساعة للمنظومة والإعلانات مع كشف التغيّر وإشعارات عامة؛ لا يعمل شيء أثناء القفل، ومنع التكرار بمفاتيح تُنظَّف بعد 30 يوماً، وخط أساس صامت عند أول تشغيل. |
+| `schedule.rs` | حساب نقي لجدول تذكيرات أندرويد (نافذة 14 يوماً): محاضرات قبل 10 دقائق، امتحانات 18:00 مساء اليوم السابق و07:00 صباحاً، معرّفات ثابتة FNV-1a ونصوص عامة، واختبارات وحدة. |
+| `android_bg.rs` | صادرات JNI لـ `NativeBridge`: `onBackground` يقفل التطبيق فوراً عند وجود PIN ويلغي أي دور مساعد ويبث `app-lock`، `onForeground` يعيد حساب الجدول في خيط خلفي، `onBackPressed` يبث `android-back`، و`runBackgroundSync(online)` يفتح SQLite والأسرار مباشرة في خيط WorkManager، ينفّذ المزامنة الخلفية والكشف عن التغيّر/الإعلانات الجديدة بنصوص عامة، ويعيد JSON (إشعارات + جدول منبهات)، مع `catch_unwind` حول حدود FFI. |
 | `security.rs` | قفل PIN الاختياري: تحقق الصيغة (4–8 أرقام)، تجزئة Argon2id بملح عشوائي 32 بايت، تخزين/تحقق/حذف في مخزن النظام (`pin-hash`)، و`SecurityStatus { hasPin, locked }`. |
 | `error.rs` | `AppError { code, message }` موحّد للواجهة (من `CoreError`/`AiError`). |
-| `update.rs` | التحقق من وجود تحديث: طلب HTTPS عام إلى GitHub Releases API (مهلة 10 ثوانٍ، بلا تحويلات، حد 256KB)، مقارنة إصدارات رقمية، و`open_latest_release` يفتح رابط الإصدارات الثابت في المتصفح، و`open_feedback` يفتح رابط الملاحظات الثابت (`FEEDBACK_URL`). |
-| `tauri.conf.json` | النافذة (1280×830، أدنى 960×640)، CSP صارم، أوامر البناء، الأيقونات، وبيانات حزمة NSIS (تثبيت للمستخدم الحالي، لغتا العربية/الإنجليزية، صور المثبّت من `nsis/`، WebView2 bootstrapper مضمّن، منع التخفيض). |
+| `update.rs` | التحقق من وجود تحديث: طلب HTTPS عام إلى GitHub Releases API (مهلة 10 ثوانٍ، بلا تحويلات، حد 256KB)، مقارنة إصدارات رقمية، وفتح روابط الإصدارات والملاحظات الثابتة في المتصفح عبر `tauri-plugin-opener`. |
+| `pdf.rs` | Windows: نافذة طباعة مخفية + WebView2 `PrintToPdf` إلى `Documents\CIT Student`. أندرويد: `begin_export_pdf` يحجز ملفاً في `cit-exports` ويعيد توكيداً، ثم `print_ready` يدفع WebView الحالي إلى PDF عبر `cit-mobile` ويعيد النتيجة؛ مع التحقق من المسارات وتقييدها بمجلد التصدير. |
+| `tauri.conf.json` | النافذة (1280×830، أدنى 960×640)، CSP صارم، أوامر البناء، الأيقونات، `bundle.android.minSdkVersion = 24`، وبيانات حزمة NSIS (تثبيت للمستخدم الحالي، لغتا العربية/الإنجليزية، صور المثبّت من `nsis/`، WebView2 bootstrapper مضمّن، منع التخفيض). |
 | `nsis/` | `Arabic.nsh` (رسائل المثبّت العربية مصقولة) و`installer-header.bmp`/`installer-sidebar.bmp` بهوية التطبيق. |
-| `../scripts/package.ps1` | سكربت الإصدار: فحوصات ← بناء LTO/NSIS ← جمع المخرجات في `release\v<version>\` مع `SHA256SUMS.txt`. |
+| `../scripts/package.ps1` | سكربت الإصدار: فحوصات ← بناء LTO/NSIS ← (مع `-Android`) بناء APK أندرويد موقّع ← جمع المخرجات في `release\v<version>\` مع `SHA256SUMS.txt`. |
+| `../scripts/android-build.ps1` | تهيئة/ترقيع مشروع Gradle المولَّد، توليد أيقونات/شاشة البداية من الشعار، تمرير أسرار التوقيع عبر متغيرات بيئة مؤقتة، بناء APK عالمي للمعماريات الثلاث والتحقق منه. |
 | `capabilities/default.json` | صلاحية النافذة الرئيسية (`core:default` فقط). |
 
 ### الأوامر
@@ -111,6 +137,7 @@
 - **القفل (PIN)**: `security_status` → `{ hasPin, locked }`، `security_set_pin(pin, currentPin?)`، `security_clear_pin(pin)`، `security_verify_pin(pin)`، `security_lock`.
 - **PDF**: `export_pdf(section, theme)` → `{ path, fileName, section }`، `print_ready(token)` (يستدعيه مستند الطباعة داخل النافذة المخفية)، `open_exported_file(path)` (يفتح PDF داخل `Documents\CIT Student` فقط بعد التحقق من المسار).
 - **التحديثات والملاحظات**: `check_update` → `{ available, currentVersion, latestVersion, url }` (يُتجاهل أي خطأ في الواجهة)، `open_latest_release` (يفتح رابط الإصدارات الثابت عبر المتصفح الافتراضي)، `open_feedback` (يفتح رابط الملاحظات الثابت).
+- **المنصة وأندرويد**: `runtime_info` → `{ platform, version }`، `begin_export_pdf(section, theme)` → `{ token }`، `share_exported_file(path)`، `android_request_reminder_permissions` → `{ notifications, exactAlarm }`، `android_exit_app`؛ و`print_ready(token)` يعيد `PdfResult | null` (نتيجة أندرويد أو `null` على Windows حيث يُستخدم حدث `oneshot`).
 
 ### تصدير PDF (`src-tauri/src/pdf.rs` + `ui/src/lib/components/PrintDoc.svelte`)
 
@@ -119,6 +146,7 @@
 3. عند استلام الإشارة يستدعي Rust `WebView2 PrintToPdf` عبر `with_webview` مع `ICoreWebView2Environment6::CreatePrintSettings` (A4، عمودي؛ أفقي للجدول، هوامش مناسبة، طباعة الخلفيات، بلا ترويسة/تذييل المتصفح) ويكتب الملف في `Documents\CIT Student` باسم عربي مفيد مع تفادي التكرار (`(2)`…)، ثم يغلق النافذة ويعيد المسار.
 4. `PrintDoc.svelte` مستند مستقل بهوية التطبيق: ترويسة (الشعار + اسم الكلية + عنوان المستند + الفصل)، شريط بيانات الطالب (مع الصورة إن كانت مفعّلة)، محتوى كامل لكل قسم (الملخص والمؤشرات والغياب والبيانات الشخصية، جدول أسبوعي أفقي، الامتحانات، كل المقررات مع الحضور وأعمال الفصل والمحاضرات، كشف الدرجات بكل الفصول، الخطة بحالات عربية، الرسائل، النتيجة/سبب الحجب)، وتذييل. المستند يدعم وضعين بألوان CSS متغيّرة (`.doc` فاتح و`.doc.dark` داكن يطابق الوضع الداكن للتطبيق)؛ في الوضع الداكن تُستخدم صفحة مسماة `@page dark { background: #14171c }` مع `page: dark` على `.doc.dark` لتغطية كامل الصفحة بالخلفية الداكنة مع الطباعة الملونة (`ShouldPrintBackgrounds`).
 5. `PdfResultDialog.svelte` يعرض نجاح العملية واسم الملف والمسار مع زر «فتح الملف» (`explorer.exe` على الملف بعد التحقق أنه PDF داخل مجلد التصدير).
+6. **على أندرويد** لا تُفتح نافذة مخفية (WebView واحد فقط): `exportPdf` في الواجهة ينادي `begin_export_pdf` فيحجز Rust ملفاً فريداً في `files/cit-exports` ويرجع `token`، فتعرض `App.svelte` `PrintDoc` داخل WebView الحالي مع `themeOverride`؛ بعد الجهوزية تنادي `print_ready(token)` فيشغّل Rust أمر `cit-mobile` ‏`renderPdf` الذي يدفع `PrintDocumentAdapter` للـ WebView ليكتب الملف (A4 عمودي/أفقي) ثم ينسخه Kotlin إلى `Downloads/CIT Student`، ويعيد `PdfResult` لتظهر النافذة نفسها بأزرار «معاينة الملف» (نشاط `PdfPreviewActivity`) و«مشاركة» (قائمة المشاركة عبر FileProvider).
 
 > `assistant_send`: يتحقق من عدم وجود دور نشط، ينشئ `turnId` و`CancellationToken`، يشغّل `run_turn` في مهمة خلفية تحوّل أحداث `mpsc` إلى `assistant-event` بصيغة `{ turnId, event }`، ثم يحرّر الدور النشط.
 
@@ -129,7 +157,9 @@
 | `sync-event` | `SyncEvent` (بدء/انتهاء قسم، إعادة تسجيل دخول، `finished` مع `SyncReport`). |
 | `assistant-event` | `{ turnId, event: AiEvent }`. |
 | `navigate` | `{ screen, params }` من أداة `navigate`. |
-| `tray-sync` | بلا حمولة؛ من عنصر «تحديث البيانات» في قائمة علبة النظام ليطلب من الواجهة تشغيل المزامنة. |
+| `tray-sync` | بلا حمولة؛ من عنصر «تحديث البيانات» في قائمة علبة النظام ليطلب من الواجهة تشغيل المزامنة (Windows). |
+| `app-lock` | `true`؛ من `NativeBridge.onBackground` على أندرويد عند وجود PIN لتقفل الواجهة فوراً ومسح بياناتها من الذاكرة. |
+| `android-back` | `true`؛ من زر الرجوع الأصلي على أندرويد لتطبيق الترتيب المنطقي (نوافذ ← شاشات ← تصغير التطبيق). |
 
 ### الأمان في الغلاف
 
@@ -153,13 +183,14 @@
 ## الواجهة (`ui/` — Svelte 5 + TypeScript)
 
 - `src/lib/api.ts`: أغلفة `invoke`/`listen` مطبوعة الأنواع + `ApiError` + وضع معاينة تطويري (`?mock=1`).
-- `src/lib/mock.ts`: backend وهمي **للتطوير فقط** (بيانات مجهّلة مولّدة من `cit-cli dump`) يُستبعد بالكامل من بناء الإنتاج؛ يُستخدم لمعاينة أي شاشة عبر `http://localhost:1420/?mock=1&screen=...&theme=...` (مثلاً عبر Edge بلا واجهة)، ويدعم `&lock=1` (بدء مقفل) و`&pin=1` (PIN مضبوط بلا قفل) ويشمل أوامر 1.2.0 كلها (الإعلانات، الحرمان، اليوم، المعدل، التقويم، التذكيرات، القفل، الملاحظات).
-- `src/lib/types.ts`: مرايا TypeScript لكل عقود JSON (camelCase)، بما فيها أنواع 1.2.0 (`Announcement`, `AbsenceReport`, `TodayBriefing`, `GpaOverview`, `GpaSimulation`, `RemindersSettings`, `SecurityStatus`, `CalendarExportResult`).
+- `src/lib/mock.ts`: backend وهمي **للتطوير فقط** (بيانات مجهّلة مولّدة من `cit-cli dump`) يُستبعد بالكامل من بناء الإنتاج؛ يُستخدم لمعاينة أي شاشة عبر `http://localhost:1420/?mock=1&screen=...&theme=...` (مثلاً عبر Edge بلا واجهة)، ويدعم `&lock=1` (بدء مقفل) و`&pin=1` (PIN مضبوط بلا قفل) ويشمل أوامر 1.2.0 و1.3.0 كلها (الإعلانات، الحرمان، اليوم، المعدل، التقويم، التذكيرات، القفل، الملاحظات، PDF/المشاركة، معلومات المنصة).
+- `src/lib/types.ts`: مرايا TypeScript لكل عقود JSON (camelCase)، بما فيها أنواع 1.2.0 و1.3.0 (`Announcement`, `AbsenceReport`, `TodayBriefing`, `GpaOverview`, `GpaSimulation`, `RemindersSettings`, `SecurityStatus`, `CalendarExportResult`, `RuntimeInfo`, `ExportTicket`, `ReminderPermissionResult`).
 - `src/lib/stores/app.svelte.ts`: الحساب، `CachedData`، المزامنة الحية (`live`, `syncRunning`, `syncError`)، التنقّل (بما فيه شاشة `announcements`)، المظهر (`localStorage['cit.theme']`)، إظهار الصورة (`localStorage['cit.showPhoto']`، يُطبَّق عبر `data-photo`)، التحقق من التحديثات (`cit.checkUpdates`، `cit.dismissedUpdate`)، النافذة العائمة للمساعد (`chatOpen` + `expandChat`/`collapseChat`)، التنبيهات، `loginSaved`، و`courseFocus`/`timetableFocus` لطلبات أداة `navigate` (`navigate(screen="chat")` يفتح النافذة العائمة)، إعدادات الدراسة وحد الحرمان وتقرير الغياب، الإعلانات ومزامنتها، ملخص اليوم، المعدل والمحاكاة، إعدادات التذكيرات، حالة القفل وPIN (`locked`, `hasPin`, `screenContext()`)، البحث السريع، وتصدير التقويم.
 - `src/lib/search.ts`: فهرسة وبحث محلي نقي (شاشات، مقررات، إعلانات، إجراءات) مع تطبيع عربي وتصنيفات عربية، بلا أي طلب شبكة.
 - `src/lib/stores/assistant.svelte.ts`: الإعدادات والمحادثات والخط الزمني (`user | assistant | tool | error`)، وتحويل صفوف التخزين إلى خط زمني (`messagesToTimeline`)، ومخفّض أحداث البث (`handleEvent`)، وإرسال `screenContext` مع الرسالة.
 - `src/lib/format.ts`: تنسيق التواريخ/الأرقام العربية و`modelDisplayName(id)` لعرض أسماء الموديلات بشكل مقروء (مثل `deepseek-v4.1-flash:free` → «DeepSeek V4.1 Flash (مجاني)»)، وتسميات الأدوات `TOOL_LABELS` ومستويات الحرمان `ABSENCE_LEVEL_LABELS` وتنسيق تاريخ الإعلانات.
-- `src/App.svelte`: الهيكل (شريط جانبي RTL + شريط علوي + محتوى + زر/نافذة المساعد العائمة)؛ عند الإقلاع `bootstrap` ثم مزامنة خلفية إن وُجد حساب، وشاشة `LockScreen` قبل الدخول/الهيكل عند القفل، وتركيب `QuickSearch`/`CalendarDialog`، واختصارات لوحة المفاتيح (`Alt` + `1`…`9` للشاشات، `Ctrl+K` للبحث السريع، `Esc` لإغلاق البحث أو نافذة المساعد).
+- `src/App.svelte`: الهيكل (شريط جانبي RTL + شريط علوي + محتوى + زر/نافذة المساعد العائمة)؛ عند الإقلاع `bootstrap` ثم مزامنة خلفية إن وُجد حساب، وشاشة `LockScreen` قبل الدخول/الهيكل عند القفل، وتركيب `QuickSearch`/`CalendarDialog`، واختصارات لوحة المفاتيح (`Alt` + `1`…`9` للشاشات، `Ctrl+K` للبحث السريع، `Esc` لإغلاق البحث أو نافذة المساعد). على الشاشات الضيقة (`app.isMobile`، أقل من 900px) يُستبدل الشريط الجانبي بـ `BottomNav` (الرئيسية/الجدول/الامتحانات/المزيد) و`MoreSheet`، ويُعرض `PrintDoc` داخل WebView أثناء التصدير على أندرويد، ويُستمع لحدثَي `app-lock`/`android-back` و`cit-back` لإغلاق صفحات الإعدادات الفرعية والدرج.
+- مكوّنات 1.3.0 للجوال: `BottomNav.svelte` (4 تبويبات + المزيد مع مؤشرات حالة الأقسام)، `MoreSheet.svelte` (ورقة سفلية بباقي الشاشات والمظهر والقفل والتحديث)، `AssistantWidget` يعرض زراً عائلاً دائرياً يفتح المساعد بملء الشاشة على الجوال، `Assistant` يضيف درج محادثات منزلق على الجوال، `Timetable` يعرض بطاقات يومية على الجوال بدل الشبكة الأفقية، و`Settings` يعرض قائمة أقسام ثم صفحة لكل قسم مع زر رجوع. `app.css` يكبّر خط Tajawal ويضبط الحشوات واللمس وأمان `env(safe-area-inset-*)`، و`index.html` يحمل `viewport-fit=cover`.
 - الشاشات: `Login` (مع حسابات محفوظة قابلة للضغط للدخول الفوري), `Dashboard` (شريط «اليوم»، بطاقة الغياب والحرمان، بطاقة آخر إعلانين بعد الدخول), `Timetable` (الأيام عموداً يميناً والأوقات صفاً علوياً + تصدير `.ics`), `Exams` (+ تصدير `.ics`), `Courses` (قائمة/تفاصيل + تبويبات محاضرات/حضور/أعمال الفصل + تركيز المقرر من المساعد + حالة الحرمان والساعات المتبقية وشارة الحد)، `Transcript` (مع `GpaTools`: رسم SVG للمعدل وحاسبة «ماذا لو»), `Plan` (تصفية الكل/متاح/غير متاح/منجز + حالات عربية + متطلب سابق للمقررات المغلقة), `Contact`, `Result`, `Announcements` (بحث وتصنيف وتفاصيل كاملة ومزامنة ونسخة دون إنترنت), `Assistant` (يدعم وضعاً كاملاً ووضعاً مدمجاً للنافذة العائمة مع قائمة محادثات منسدلة), `AssistantWidget` (الزر العائم أسفل يسار الشاشة + النافذة الصغيرة **القابلة للتحجيم** من الأعلى/اليمين/الزاوية عبر Pointer Events مع حفظ الحجم في `localStorage['cit.chatSize']`), `Settings` (الحساب، المظهر + إظهار الصورة، المساعد بمُحدِّد مزوّد ومُنتقي موديل بالأسماء المعروضة، الدراسة وحد الحرمان، التذكيرات والتشغيل التلقائي، قفل PIN، زر الملاحظات، الخصوصية، الاختصارات), `LockScreen` (لوحة أرقام للقفل), `QuickSearch` (لوحة `Ctrl+K`), `CalendarDialog` (نتيجة تصدير `.ics`), `PrintDoc` + `PdfResultDialog` (مستند الطباعة ونافذة نجاح التصدير).
 - `Topbar.svelte`: زر البحث السريع (بديل `Ctrl+K`)، وزر «حفظ PDF» للشاشات المدعومة (حالة تحميل أثناء الإنشاء)، وزر تصدير `.ics` في شاشتي الجدول والامتحانات، وزر «إصدار جديد» عند توفّر تحديث (فتح صفحة التنزيل أو الإخفاء).
 - الحركات: انتقال `view-in` خفيف عند تغيير الشاشة (عبر `{#key app.screen}`)، `pop-in` للنافذة العائمة، حركة بطاقات المؤشرات عند المرور، واحترام `prefers-reduced-motion`.

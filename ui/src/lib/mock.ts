@@ -416,15 +416,23 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown>):
       });
     }
     case 'print_ready':
+    case 'share_exported_file':
     case 'open_exported_file':
     case 'open_latest_release':
+    case 'android_exit_app':
       return result(null);
+    case 'begin_export_pdf':
+      return result({ token: 'mock-token' });
+    case 'runtime_info':
+      return result({ platform: 'windows', version: '1.3.0' });
+    case 'android_request_reminder_permissions':
+      return result({ notifications: true, exactAlarm: true });
     case 'check_update': {
       const showUpdate = params().get('update') === '1';
       return result({
         available: showUpdate,
-        currentVersion: '1.2.0',
-        latestVersion: showUpdate ? 'v1.3.0' : 'v1.2.0',
+        currentVersion: '1.3.0',
+        latestVersion: showUpdate ? 'v1.4.0' : 'v1.3.0',
         url: 'https://github.com/imaz207/cit-student-app/releases/latest',
       });
     }

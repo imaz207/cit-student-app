@@ -115,6 +115,24 @@
 </script>
 
 {#if app.hasAccount && app.screen !== 'chat'}
+  {#if app.isMobile}
+    {#if app.screen !== 'settings'}
+    <div class="assistant-dock mobile-fab">
+      <button
+        type="button"
+        class="chat-fab fab-circle"
+        onclick={() => app.expandChat()}
+        title="المساعد الذكي"
+        aria-label="فتح المساعد الذكي"
+      >
+        <span class="fab-icon"><Icon name="sparkles" size={24} /></span>
+        {#if assistant.streaming}
+          <span class="fab-dot" title="جارٍ توليد الرد"></span>
+        {/if}
+      </button>
+    </div>
+    {/if}
+  {:else}
   <div class={{ 'assistant-dock': true, resizing }}>
     {#if app.chatOpen}
       <div
@@ -170,6 +188,7 @@
       {/if}
     </button>
   </div>
+  {/if}
 {/if}
 
 <style>
@@ -321,6 +340,17 @@
       opacity: 1;
       transform: none;
     }
+  }
+  .mobile-fab {
+    left: 16px;
+    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+    z-index: 135;
+  }
+  .fab-circle {
+    width: 56px;
+    height: 56px;
+    min-width: 56px;
+    padding: 0;
   }
   @media (prefers-reduced-motion: reduce) {
     .assistant-pop {

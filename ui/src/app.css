@@ -1174,6 +1174,101 @@ body.print-mode #app {
   }
 }
 
+/* ------------------------------------------------------------ mobile shell */
+
+@media (max-width: 899px) {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    font-size: 16px;
+    overscroll-behavior-y: none;
+  }
+  .page {
+    padding: 14px 14px 28px;
+    gap: 14px;
+    max-width: none;
+  }
+  .card {
+    padding: 16px;
+    border-radius: 16px;
+  }
+  .card-head {
+    margin-bottom: 12px;
+    gap: 8px;
+  }
+  .card-title {
+    font-size: 16.5px;
+  }
+  .btn {
+    height: 42px;
+    padding: 0 16px;
+    font-size: 14.5px;
+    border-radius: 12px;
+  }
+  .btn-sm {
+    height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+    border-radius: 10px;
+  }
+  .btn-icon {
+    width: 42px;
+    height: 42px;
+    padding: 0;
+  }
+  .btn-icon.btn-sm {
+    width: 36px;
+  }
+  .input,
+  .select,
+  .textarea {
+    font-size: 16px;
+    padding: 11px 12px;
+    border-radius: 12px;
+  }
+  .input-sm {
+    font-size: 14px;
+    padding: 8px 10px;
+  }
+  .switch {
+    gap: 12px;
+  }
+  .switch-track {
+    width: 46px;
+    height: 26px;
+  }
+  .switch-thumb {
+    top: 3px;
+    width: 20px;
+    height: 20px;
+  }
+  .switch input:checked + .switch-track .switch-thumb {
+    inset-inline-start: calc(100% - 23px);
+  }
+  .switch-title {
+    font-size: 15px;
+  }
+  .switch-desc {
+    font-size: 12.5px;
+    line-height: 1.65;
+  }
+  .stat-card {
+    padding: 14px;
+  }
+  .stat-value {
+    font-size: 23px;
+  }
+  .chip {
+    font-size: 12.5px;
+  }
+  .toasts {
+    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+    width: calc(100% - 24px);
+    padding: 0 12px;
+  }
+}
+
 @page {
   background: #ffffff;
 }

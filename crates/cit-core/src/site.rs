@@ -16,6 +16,9 @@ use crate::error::CoreError;
 pub const SITE_BASE_URL: &str = "https://cit.edu.ly";
 pub const SITE_HOST: &str = "cit.edu.ly";
 const ANNOUNCEMENTS_PATH: &str = "/sitepages/announcement.php";
+#[cfg(target_os = "android")]
+const USER_AGENT: &str = concat!("CIT-Student-App/", env!("CARGO_PKG_VERSION"), " (Android)");
+#[cfg(not(target_os = "android"))]
 const USER_AGENT: &str = concat!("CIT-Student-App/", env!("CARGO_PKG_VERSION"), " (Windows)");
 
 /// Hard cap for any page fetched from the college website. The homepage is

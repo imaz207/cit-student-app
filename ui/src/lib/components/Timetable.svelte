@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from '../stores/app.svelte';
   import { fmtText, normalizeAr, splitSlot, weekdayAr } from '../format';
-  import type { TimetableCell } from '../types';
+  import type { TimetableCell, TimetableDay } from '../types';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
 
@@ -52,6 +52,24 @@
     const span = Math.max(1, Math.min(cell.span || 1, total - start));
     return `${start + 2} / span ${span}`;
   }
+
+  function filledCells(day: TimetableDay): TimetableCell[] {
+    return day.cells
+      .filter((c) => c.entries.length > 0)
+      .slice()
+      .sort((a, b) => a.startSlot - b.startSlot);
+  }
+
+  function timeRange(cell: TimetableCell): { start: string; end: string } {
+    const slots = data?.slots ?? [];
+    const total = slots.length;
+    if (total === 0) return { start: '', end: '' };
+    const first = Math.max(0, Math.min(cell.startSlot, total - 1));
+    const last = Math.max(first, Math.min(cell.startSlot + Math.max(1, cell.span || 1) - 1, total - 1));
+    const startParts = splitSlot(slots[first] ?? '');
+    const endParts = splitSlot(slots[last] ?? '');
+    return { start: startParts[0], end: endParts[1] || endParts[0] || '' };
+  }
 </script>
 
 <div class="page">
@@ -87,6 +105,67 @@
       {/if}
     </div>
 
+    {#if app.isMobile}
+      <div class="tt-days">
+        {#each data.days as d, di (d.day + di)}
+          {let cells = $derived(filledCells(d))}
+          <section
+            class={{ 'tt-day-card': true, 'is-today': isToday(d.day), 'is-focus': isFocus(d.day) }}
+          >
+            <div class="tt-day-card-head">
+              <span class="tt-day-name">{fmtText(d.day)}</span>
+              {#if isToday(d.day)}
+                <span class="tt-today-tag">اليوم</span>
+              {/if}
+              <span class="tt-day-count">
+                {cells.length > 0
+                  ? `${cells.length} ${cells.length === 1 ? 'محاضرة' : 'محاضرات'}`
+                  : 'لا محاضرات'}
+              </span>
+            </div>
+            {#if cells.length === 0}
+              <div class="tt-day-empty">لا توجد محاضرات في هذا اليوم.</div>
+            {:else}
+              <div class="tt-day-list">
+                {#each cells as cell, ci (cell.startSlot + '-' + ci)}
+                  {let range = $derived(timeRange(cell))}
+                  {#each cell.entries as entry, ei (ei)}
+                    <div class="tt-m-entry" style="--course: {cellColor(entry.course)};">
+                      <div class="tt-m-time">
+                        <span class="tt-m-start">{range.start}</span>
+                        {#if range.end}
+                          <span class="tt-m-end">{range.end}</span>
+                        {/if}
+                      </div>
+                      <div class="tt-m-body">
+                        <div class="tt-m-course">{fmtText(entry.course)}</div>
+                        {#if entry.kind || entry.groupRoom}
+                          <div class="tt-entry-tags">
+                            {#if entry.kind}
+                              <span class="tt-tag kind">{entry.kind}</span>
+                            {/if}
+                            {#if entry.groupRoom}
+                              <span class="tt-tag">{entry.groupRoom}</span>
+                            {/if}
+                          </div>
+                        {/if}
+                        {#if entry.details.length > 0}
+                          <div class="tt-entry-details">
+                            {#each entry.details as line, li (li)}
+                              <span>{line}</span>
+                            {/each}
+                          </div>
+                        {/if}
+                      </div>
+                    </div>
+                  {/each}
+                {/each}
+              </div>
+            {/if}
+          </section>
+        {/each}
+      </div>
+    {:else}
     <div class="tt-card card">
       <div class="tt-scroll">
         <div
@@ -158,6 +237,7 @@
         <span>مرّر أفقياً إذا لم يظهر الجدول كاملاً</span>
       </div>
     </div>
+    {/if}
   {/if}
 </div>
 
@@ -335,5 +415,96 @@
     border-radius: 3px;
     background: linear-gradient(135deg, #fb923c, #8b5cf6);
     display: inline-block;
+  }
+
+  /* ------------------------------------------------------- mobile day cards */
+  .tt-days {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .tt-day-card {
+    padding: 12px;
+    border-radius: 16px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
+  }
+  .tt-day-card.is-today {
+    border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  }
+  .tt-day-card.is-focus {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .tt-day-card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .tt-day-name {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--text);
+  }
+  .tt-day-card.is-today .tt-day-name {
+    color: var(--accent);
+  }
+  .tt-day-count {
+    margin-inline-start: auto;
+    font-size: 11.5px;
+    color: var(--text-faint);
+  }
+  .tt-day-empty {
+    font-size: 13px;
+    color: var(--text-faint);
+    padding: 2px 0;
+  }
+  .tt-day-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .tt-m-entry {
+    display: flex;
+    gap: 10px;
+    padding: 10px;
+    border-radius: 12px;
+    background: var(--bg-soft);
+    border-inline-start: 4px solid var(--course, var(--accent));
+  }
+  .tt-m-time {
+    flex: none;
+    width: 50px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    direction: ltr;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+  }
+  .tt-m-start {
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--text);
+  }
+  .tt-m-end {
+    font-size: 11px;
+    color: var(--text-faint);
+  }
+  .tt-m-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .tt-m-course {
+    font-size: 14.5px;
+    font-weight: 700;
+    line-height: 1.45;
+    color: var(--text);
+    overflow-wrap: anywhere;
   }
 </style>

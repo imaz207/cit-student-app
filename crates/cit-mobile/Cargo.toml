@@ -1,0 +1,22 @@
+[package]
+name = "cit-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Android integration plugin for CIT Student: keystore secrets, lifecycle lock, reminders, PDF export and notifications."
+links = "cit-mobile"
+build = "build.rs"
+
+[dependencies]
+tauri = { version = "2", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+cit-core = { path = "../cit-core" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

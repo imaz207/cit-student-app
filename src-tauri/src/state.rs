@@ -15,6 +15,26 @@ pub const EVENT_ASSISTANT: &str = "assistant-event";
 pub const EVENT_NAVIGATE: &str = "navigate";
 /// Emitted from the tray menu to ask the UI to run a sync.
 pub const EVENT_TRAY_SYNC: &str = "tray-sync";
+/// Emitted on Android when the app moves to the background while a PIN is set.
+pub const EVENT_APP_LOCK: &str = "app-lock";
+/// Emitted on Android when the system back button is pressed.
+pub const EVENT_ANDROID_BACK: &str = "android-back";
+
+/// Process-wide sync locks shared by the app state and the Android background
+/// worker (which runs in the same process when WorkManager executes).
+static SYNC_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
+static ANNOUNCEMENTS_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
+
+/// Serialises portal syncs (login, startup refresh, manual sync, AI sync tool,
+/// Android background worker).
+pub fn sync_lock() -> &'static AsyncMutex<()> {
+    &SYNC_LOCK
+}
+
+/// Serialises announcements syncs (manual + background reminders).
+pub fn announcements_lock() -> &'static AsyncMutex<()> {
+    &ANNOUNCEMENTS_LOCK
+}
 
 /// The assistant turn currently being generated (at most one at a time).
 pub struct ActiveTurn {
@@ -27,16 +47,23 @@ pub struct AppState {
     pub assistant: Arc<AssistantService>,
     /// Public announcements board synced from `https://cit.edu.ly`.
     pub announcements: Arc<AnnouncementService>,
-    /// Serialises portal syncs (login, startup refresh, manual sync, AI sync tool).
-    pub sync_lock: Arc<AsyncMutex<()>>,
-    /// Serialises announcements syncs (manual + background reminders).
-    pub announcements_lock: Arc<AsyncMutex<()>>,
     /// `true` while the optional PIN lock is engaged. Data commands refuse to
     /// run until the PIN is verified.
     pub locked: AtomicBool,
     pub active_turn: Mutex<Option<ActiveTurn>>,
-    /// Token + notifier for the hidden print window currently rendering a PDF.
-    pub print_ready: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
+    /// Token + notifier for the hidden print window currently rendering a PDF
+    /// (desktop) or for the pending Android in-app print job.
+    pub print_ready: Mutex<Option<PrintSlot>>,
+}
+
+/// A pending print job. Desktop resolves a oneshot channel; Android keeps the
+/// target file information until the in-app print document is ready.
+pub struct PrintSlot {
+    pub token: String,
+    /// Desktop: notifies the hidden window waiter.
+    pub notify: Option<tokio::sync::oneshot::Sender<()>>,
+    /// Android: output target.
+    pub target: Option<crate::pdf::PrintTarget>,
 }
 
 impl AppState {

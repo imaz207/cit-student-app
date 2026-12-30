@@ -32,19 +32,24 @@
       <h2 id="cal-dialog-title" class="cal-title">تم إنشاء ملف التقويم</h2>
       <p class="cal-sub">
         ملف <span class="ltr">.ics</span> لـ {kindLabel} يتضمّن {res.events} {res.events === 1 ? 'موعد' : 'مواعيد'}،
-        يمكنك استيراده في تقويم Windows أو Google Calendar.
+        يمكنك استيراده في {app.isAndroid ? 'تطبيق التقويم على هاتفك' : 'تقويم Windows أو Google Calendar'}.
       </p>
       <div class="cal-file">
         <span class="cal-file-ic"><Icon name="calendar" size={17} /></span>
         <div class="cal-file-text">
           <div class="cal-file-name">{res.fileName}</div>
-          <div class="cal-file-path ltr">{res.path}</div>
+          <div class="cal-file-path ltr">{app.isAndroid ? res.fileName : res.path}</div>
         </div>
       </div>
       <div class="cal-actions">
         <button type="button" class="btn btn-primary" onclick={() => app.openCalendarResult()}>
-          <Icon name="download" size={16} /> فتح المجلد
+          <Icon name="download" size={16} /> {app.isAndroid ? 'فتح الملف' : 'فتح المجلد'}
         </button>
+        {#if app.isAndroid}
+          <button type="button" class="btn btn-outline" onclick={() => app.shareCalendarResult()}>
+            <Icon name="share" size={16} /> مشاركة
+          </button>
+        {/if}
         <button type="button" class="btn btn-outline" onclick={close}>إغلاق</button>
       </div>
     </div>

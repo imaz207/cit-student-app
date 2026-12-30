@@ -1,15 +1,20 @@
-//! CIT Student desktop app backend (Tauri 2).
+//! CIT Student app backend (Tauri 2, Windows + Android).
 //!
 //! All portal and AI logic lives in `cit-core` and `cit-ai`; this crate only
 //! wires them to the webview through commands and events, plus the optional
-//! Windows integrations (tray, notifications, background reminders).
+//! platform integrations (Windows tray/notifications/background reminders and
+//! Android keystore secrets, lifecycle lock, alarms, WorkManager and PDF
+//! export).
 
+#[cfg(target_os = "android")]
+mod android_bg;
 mod backend;
 mod calendar;
 mod commands;
 pub mod error;
 pub mod pdf;
 mod reminders;
+mod schedule;
 mod security;
 pub mod state;
 pub mod update;
@@ -18,19 +23,28 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+#[cfg(not(target_os = "android"))]
 use tauri::menu::{Menu, MenuItem};
+#[cfg(not(target_os = "android"))]
 use tauri::tray::TrayIconBuilder;
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::Manager;
+#[cfg(not(target_os = "android"))]
+use tauri::{Emitter, WindowEvent};
 
 use cit_ai::AssistantService;
 use cit_core::announcements::AnnouncementService;
-use cit_core::secrets::{SecretStore, WindowsSecretStore};
+use cit_core::secrets::SecretStore;
+#[cfg(not(target_os = "android"))]
+use cit_core::secrets::WindowsSecretStore;
 use cit_core::store::Store;
 use cit_core::CitService;
 
-use crate::state::{AppState, EVENT_TRAY_SYNC};
+use crate::state::AppState;
+#[cfg(not(target_os = "android"))]
+use crate::state::EVENT_TRAY_SYNC;
 
-/// Directory holding the SQLite database (shared with `cit-cli`).
+/// Directory holding the SQLite database and exports.
+#[cfg(not(target_os = "android"))]
 fn data_dir(app: &tauri::AppHandle) -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         return PathBuf::from(local).join("cit-student-app");
@@ -40,6 +54,16 @@ fn data_dir(app: &tauri::AppHandle) -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(".cit-data"))
 }
 
+#[cfg(target_os = "android")]
+fn data_dir(app: &tauri::AppHandle) -> PathBuf {
+    cit_mobile::files_dir().unwrap_or_else(|_| {
+        app.path()
+            .app_local_data_dir()
+            .unwrap_or_else(|_| PathBuf::from(".cit-data"))
+    })
+}
+
+#[cfg(not(target_os = "android"))]
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -48,6 +72,7 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "إظهار التطبيق", true, None::<&str>)?;
     let sync_item = MenuItem::with_id(app, "sync", "تحديث البيانات", true, None::<&str>)?;
@@ -73,8 +98,12 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    #[cfg(not(target_os = "android"))]
+    let builder = builder
         // Must be the first plugin: a second launch focuses the running app.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
@@ -83,46 +112,74 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
-        .plugin(tauri_plugin_notification::init())
-        .setup(|app| {
-            let dir = data_dir(app.handle());
-            std::fs::create_dir_all(&dir)?;
-            let db_path = dir.join("cit.db");
-            let store = Arc::new(Store::open(&db_path)?);
-            let secrets: Arc<dyn SecretStore> = Arc::new(WindowsSecretStore);
-            let locked = security::has_pin(secrets.as_ref()).unwrap_or(false);
-            let announcements = Arc::new(AnnouncementService::new(store.clone())?);
-            let cit = Arc::new(CitService::new(store.clone(), secrets.clone()));
-            let assistant = Arc::new(AssistantService::new(store, secrets));
-            app.manage(AppState {
-                cit,
-                assistant,
-                announcements,
-                sync_lock: Arc::new(tokio::sync::Mutex::new(())),
-                announcements_lock: Arc::new(tokio::sync::Mutex::new(())),
-                locked: AtomicBool::new(locked),
-                active_turn: Mutex::new(None),
-                print_ready: Mutex::new(None),
-            });
+        .plugin(tauri_plugin_notification::init());
+
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(cit_mobile::init());
+
+    let builder = builder.plugin(tauri_plugin_opener::init()).setup(|app| {
+        // Cache Tauri's Android context before any JNI helper (secret store,
+        // files dir, alarms) runs during setup.
+        #[cfg(target_os = "android")]
+        let _ = cit_mobile::cache_ndk_context();
+        let dir = data_dir(app.handle());
+        std::fs::create_dir_all(&dir)?;
+        let db_path = dir.join("cit.db");
+        let store = Arc::new(Store::open(&db_path)?);
+
+        #[cfg(target_os = "android")]
+        let secrets: Arc<dyn SecretStore> = Arc::new(cit_mobile::AndroidSecretStore);
+        #[cfg(not(target_os = "android"))]
+        let secrets: Arc<dyn SecretStore> = Arc::new(WindowsSecretStore);
+
+        let locked = security::has_pin(secrets.as_ref()).unwrap_or(false);
+        let announcements = Arc::new(AnnouncementService::new(store.clone())?);
+        let cit = Arc::new(CitService::new(store.clone(), secrets.clone()));
+        let assistant = Arc::new(AssistantService::new(store, secrets));
+        app.manage(AppState {
+            cit,
+            assistant,
+            announcements,
+            locked: AtomicBool::new(locked),
+            active_turn: Mutex::new(None),
+            print_ready: Mutex::new(None),
+        });
+
+        #[cfg(not(target_os = "android"))]
+        {
             setup_tray(app)?;
             reminders::spawn_loop(app.handle().clone());
-            Ok(())
-        })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() != "main" {
-                    return;
-                }
-                let app = window.app_handle();
-                let state = app.state::<AppState>();
-                let settings = reminders::load_settings(&state.cit.store);
-                // With reminders/background enabled, closing hides to the tray.
-                if settings.enabled {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            android_bg::set_app_handle(app.handle().clone());
+            let settings = reminders::load_settings(&app.state::<AppState>().cit.store);
+            let _ = cit_mobile::background_sync_set_enabled(settings.enabled);
+            android_bg::refresh_schedule(app.state::<AppState>().inner());
+        }
+
+        Ok(())
+    });
+
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.on_window_event(|window, event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            if window.label() != "main" {
+                return;
             }
-        })
+            let app = window.app_handle();
+            let state = app.state::<AppState>();
+            let settings = reminders::load_settings(&state.cit.store);
+            // With reminders/background enabled, closing hides to the tray.
+            if settings.enabled {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        }
+    });
+
+    builder
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap,
             commands::get_cached,
@@ -164,9 +221,14 @@ pub fn run() {
             commands::security_clear_pin,
             commands::security_verify_pin,
             commands::security_lock,
+            commands::runtime_info,
+            commands::android_request_reminder_permissions,
+            commands::android_exit_app,
             pdf::export_pdf,
+            pdf::begin_export_pdf,
             pdf::print_ready,
             pdf::open_exported_file,
+            pdf::share_exported_file,
             update::check_update,
             update::open_latest_release,
             update::open_feedback,

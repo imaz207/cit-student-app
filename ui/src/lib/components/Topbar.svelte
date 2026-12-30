@@ -39,7 +39,7 @@
         class="btn btn-outline btn-sm cal-btn"
         onclick={() => app.exportCalendar(calendarKind)}
         disabled={app.calendarBusy}
-        title="تصدير المواعيد كملف تقويم (.ics) لاستيرادها في تقويم Windows أو Google Calendar"
+        title="تصدير المواعيد كملف تقويم (.ics) لاستيرادها في تطبيق التقويم"
       >
         {#if app.calendarBusy}
           <span class="spinner spinner-sm"></span>
@@ -133,7 +133,7 @@
 
     <button
       type="button"
-      class="btn btn-ghost btn-icon"
+      class="btn btn-ghost btn-icon theme-btn"
       onclick={() => app.toggleTheme()}
       title={app.theme === 'dark' ? 'المظهر الفاتح' : 'المظهر الداكن'}
       aria-label="تبديل المظهر"
@@ -370,6 +370,73 @@
     }
     .sync-chip .sync-text {
       display: none;
+    }
+  }
+  @media (max-width: 899px) {
+    .topbar {
+      height: calc(56px + env(safe-area-inset-top, 0px));
+      padding: 0 12px;
+      padding-top: env(safe-area-inset-top, 0px);
+      gap: 8px;
+    }
+    .tb-title {
+      flex: 1;
+      gap: 8px;
+    }
+    .tb-title h1 {
+      font-size: 18px;
+    }
+    .tb-title .chip {
+      display: none;
+    }
+    .tb-actions {
+      gap: 4px;
+    }
+    .sync-chip {
+      display: none;
+    }
+    .theme-btn {
+      display: none;
+    }
+    .search-trigger {
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      justify-content: center;
+      border-radius: 12px;
+    }
+    .search-trigger-text,
+    .search-trigger-kbd {
+      display: none;
+    }
+    .tb-actions .btn-icon,
+    .tb-actions .btn {
+      height: 38px;
+    }
+    .tb-actions .btn-icon {
+      width: 38px;
+    }
+    .print-btn,
+    .cal-btn {
+      width: 38px;
+      height: 36px;
+      padding: 0;
+    }
+    .print-label,
+    .cal-label {
+      display: none;
+    }
+    .update-pill {
+      height: 36px;
+    }
+    .update-text {
+      display: none;
+    }
+    .update-main {
+      padding: 0 8px;
+    }
+    .update-close {
+      width: 24px;
     }
   }
   @media (prefers-reduced-motion: reduce) {

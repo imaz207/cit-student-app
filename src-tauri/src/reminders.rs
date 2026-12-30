@@ -13,6 +13,8 @@
 //! seeds baselines silently so existing data never triggers a burst of
 //! notifications.
 
+#![cfg_attr(target_os = "android", allow(dead_code, unused_imports))]
+
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -20,6 +22,7 @@ use std::time::Duration;
 use chrono::{Datelike, Local, NaiveDate, Timelike};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_notification::NotificationExt;
 
 use cit_core::error::CoreError;
@@ -33,14 +36,14 @@ use crate::state::AppState;
 
 pub const REMINDERS_SETTINGS_KEY: &str = "reminders.settings";
 const SENT_KEY: &str = "reminders.sent";
-const BASELINE_SECTIONS_KEY: &str = "reminders.baseline.sections";
-const BASELINE_ANNOUNCEMENT_KEY: &str = "reminders.baseline.announcement";
-const LAST_SYNC_KEY: &str = "reminders.lastSyncAt";
+pub(crate) const BASELINE_SECTIONS_KEY: &str = "reminders.baseline.sections";
+pub(crate) const BASELINE_ANNOUNCEMENT_KEY: &str = "reminders.baseline.announcement";
+pub(crate) const LAST_SYNC_KEY: &str = "reminders.lastSyncAt";
+/// Background portal + announcements sync interval.
+pub(crate) const SYNC_INTERVAL_SECS: i64 = 3600;
 
 /// How often local (offline) checks run.
 const TICK: Duration = Duration::from_secs(30);
-/// Background portal + announcements sync interval.
-const SYNC_INTERVAL_SECS: i64 = 3600;
 /// Dedupe keys older than this are pruned.
 const SENT_RETENTION_SECS: i64 = 30 * 24 * 3600;
 /// Notify this many minutes before a lecture starts.
@@ -100,6 +103,7 @@ pub fn save_settings(
     Ok(clean)
 }
 
+#[cfg(not(target_os = "android"))]
 fn notify(app: &AppHandle, title: &str, body: &str) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
@@ -128,6 +132,7 @@ fn mark_once(sent: &mut HashMap<String, i64>, key: String, now: i64) -> bool {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 /// Start the background loop (called once at app startup).
 pub fn spawn_loop(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
@@ -139,6 +144,7 @@ pub fn spawn_loop(app: AppHandle) {
     });
 }
 
+#[cfg(not(target_os = "android"))]
 /// One iteration: optional hourly network sync, then local checks.
 pub async fn run_tick(app: &AppHandle) {
     let state = app.state::<AppState>();
@@ -175,13 +181,14 @@ pub async fn run_tick(app: &AppHandle) {
     local_checks(app, &state, &settings);
 }
 
+#[cfg(not(target_os = "android"))]
 async fn background_sync(app: &AppHandle, state: &AppState, settings: &RemindersSettings) {
     let store = &state.cit.store;
 
     // ---- portal sync + change detection
     let baseline_raw = store.meta_get(BASELINE_SECTIONS_KEY).ok().flatten();
     {
-        let _guard = state.sync_lock.lock().await;
+        let _guard = crate::state::sync_lock().lock().await;
         // Failures are reported inside the sync report; cached data stays intact.
         let _ = state.cit.sync_last(None).await;
     }
@@ -211,7 +218,7 @@ async fn background_sync(app: &AppHandle, state: &AppState, settings: &Reminders
         .flatten()
         .and_then(|v| v.parse::<i64>().ok());
     let sync_result = {
-        let _guard = state.announcements_lock.lock().await;
+        let _guard = crate::state::announcements_lock().lock().await;
         state.announcements.sync().await
     };
     if let Ok(result) = sync_result {
@@ -220,8 +227,12 @@ async fn background_sync(app: &AppHandle, state: &AppState, settings: &Reminders
             if settings.announcements {
                 let mut fresh: Vec<_> = result.items.iter().filter(|a| a.id > base).collect();
                 fresh.sort_by_key(|a| a.id);
-                for a in fresh.into_iter().take(3) {
-                    notify(app, "إعلان جديد من الكلية", &a.title);
+                for _a in fresh.into_iter().take(3) {
+                    notify(
+                        app,
+                        "إعلان جديد من الكلية",
+                        "نُشر إعلان جديد. افتح التطبيق للاطلاع على التفاصيل.",
+                    );
                 }
             }
         }
@@ -232,7 +243,7 @@ async fn background_sync(app: &AppHandle, state: &AppState, settings: &Reminders
 }
 
 /// Generic notification texts: never include grades, names or IDs.
-const CHANGE_MESSAGES: [(&str, &str, &str); 5] = [
+pub(crate) const CHANGE_MESSAGES: [(&str, &str, &str); 5] = [
     (
         "transcript",
         "تحديث في كشف الدرجات",
@@ -260,7 +271,7 @@ const CHANGE_MESSAGES: [(&str, &str, &str); 5] = [
     ),
 ];
 
-fn section_hashes(store: &Store) -> HashMap<String, String> {
+pub(crate) fn section_hashes(store: &Store) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let Ok(Some(account_id)) = store.last_account_id() else {
         return out;
@@ -276,6 +287,7 @@ fn section_hashes(store: &Store) -> HashMap<String, String> {
     out
 }
 
+#[cfg(not(target_os = "android"))]
 fn local_checks(app: &AppHandle, state: &AppState, settings: &RemindersSettings) {
     let store = &state.cit.store;
     let Ok(startup) = state.cit.startup_state() else {
@@ -309,6 +321,7 @@ fn local_checks(app: &AppHandle, state: &AppState, settings: &RemindersSettings)
     }
 }
 
+#[cfg(not(target_os = "android"))]
 /// Lecture reminder check (exposed for unit tests through `lectures_due`).
 fn lectures_due(
     timetable: &Timetable,
@@ -359,6 +372,7 @@ fn lectures_due(
     out
 }
 
+#[cfg(not(target_os = "android"))]
 fn check_lectures(
     app: &AppHandle,
     timetable: &Timetable,
@@ -367,15 +381,20 @@ fn check_lectures(
     now_ts: i64,
 ) -> bool {
     let mut changed = false;
-    for (key, course, detail) in lectures_due(timetable, now) {
+    for (key, _course, _detail) in lectures_due(timetable, now) {
         if mark_once(sent, key, now_ts) {
-            notify(app, "محاضرة بعد قليل", &format!("{course} {detail}"));
+            notify(
+                app,
+                "تذكير بمحاضرة",
+                "تبدأ محاضرة بعد عشر دقائق. افتح التطبيق للاطلاع على التفاصيل.",
+            );
             changed = true;
         }
     }
     changed
 }
 
+#[cfg(not(target_os = "android"))]
 fn check_exams(
     app: &AppHandle,
     exams: &[cit_core::models::Exam],
@@ -394,23 +413,22 @@ fn check_exams(
         if !(0..=1).contains(&days_left) {
             continue;
         }
-        let name = if exam.course_name.trim().is_empty() {
-            exam.course_code.trim()
-        } else {
-            exam.course_name.trim()
-        };
         let code = exam.course_code.trim();
         if days_left == 1 && hour >= 18 {
             let key = format!("exam:{}:eve:{}", date.format("%Y-%m-%d"), code);
             if mark_once(sent, key, now_ts) {
-                notify(app, "امتحان الغد", &format!("{name} — غداً"));
+                notify(
+                    app,
+                    "امتحان غداً",
+                    "لديك امتحان غداً. افتح التطبيق للاطلاع على التفاصيل.",
+                );
                 changed = true;
             }
         }
         if days_left == 0 && hour >= 7 {
             let key = format!("exam:{}:am:{}", date.format("%Y-%m-%d"), code);
             if mark_once(sent, key, now_ts) {
-                notify(app, "امتحان اليوم", &format!("{name} — اليوم. بالتوفيق!"));
+                notify(app, "امتحان اليوم", "لديك امتحان اليوم. بالتوفيق!");
                 changed = true;
             }
         }
@@ -418,6 +436,7 @@ fn check_exams(
     changed
 }
 
+#[cfg(not(target_os = "android"))]
 /// Send a test notification (so the user can verify Windows notifications).
 pub fn send_test(app: &AppHandle) {
     notify(
@@ -427,7 +446,7 @@ pub fn send_test(app: &AppHandle) {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
     use cit_core::models::{Exam, TimetableCell, TimetableDay, TimetableEntry};

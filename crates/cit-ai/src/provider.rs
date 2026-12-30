@@ -24,6 +24,9 @@ use zeroize::Zeroize;
 use crate::error::AiError;
 use crate::events::AiEvent;
 
+#[cfg(target_os = "android")]
+const USER_AGENT: &str = concat!("CIT-Student-App/", env!("CARGO_PKG_VERSION"), " (Android)");
+#[cfg(not(target_os = "android"))]
 const USER_AGENT: &str = concat!("CIT-Student-App/", env!("CARGO_PKG_VERSION"), " (Windows)");
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Max time to wait for response headers.

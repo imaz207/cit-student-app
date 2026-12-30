@@ -8,7 +8,6 @@ use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
-use tokio::sync::Mutex as AsyncMutex;
 
 use cit_ai::tools::{SyncToolOutcome, ToolBackend};
 use cit_core::announcements::AnnouncementService;
@@ -18,7 +17,7 @@ use cit_core::study::{load_study_settings, StudySettings};
 use cit_core::sync::SyncEvent;
 use cit_core::CitService;
 
-use crate::state::EVENT_NAVIGATE;
+use crate::state::{announcements_lock, sync_lock, EVENT_NAVIGATE};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,9 +30,7 @@ pub struct TauriBackend {
     cit: Arc<CitService>,
     account_id: String,
     app: AppHandle,
-    sync_lock: Arc<AsyncMutex<()>>,
     announcements: Arc<AnnouncementService>,
-    announcements_lock: Arc<AsyncMutex<()>>,
     screen_context: Option<String>,
 }
 
@@ -42,18 +39,14 @@ impl TauriBackend {
         cit: Arc<CitService>,
         account_id: String,
         app: AppHandle,
-        sync_lock: Arc<AsyncMutex<()>>,
         announcements: Arc<AnnouncementService>,
-        announcements_lock: Arc<AsyncMutex<()>>,
         screen_context: Option<String>,
     ) -> Self {
         Self {
             cit,
             account_id,
             app,
-            sync_lock,
             announcements,
-            announcements_lock,
             screen_context,
         }
     }
@@ -69,7 +62,7 @@ impl ToolBackend for TauriBackend {
 
     async fn sync_now(&self) -> SyncToolOutcome {
         let outcome = {
-            let _guard = self.sync_lock.lock().await;
+            let _guard = sync_lock().lock().await;
             let app = self.app.clone();
             let progress = move |ev: SyncEvent| {
                 let _ = app.emit(crate::state::EVENT_SYNC, &ev);
@@ -84,7 +77,7 @@ impl ToolBackend for TauriBackend {
         };
         // Refresh public announcements too (best-effort; never fails the sync).
         {
-            let _guard = self.announcements_lock.lock().await;
+            let _guard = announcements_lock().lock().await;
             let _ = self.announcements.sync().await;
         }
         outcome

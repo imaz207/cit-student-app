@@ -8,6 +8,8 @@ import {
   onSyncEvent,
   onAssistantEvent,
   onNavigateEvent,
+  onAppLock,
+  onAndroidBack,
   enableMockMode,
   isMockMode,
   mockModule,
@@ -127,9 +129,17 @@ class AppStore {
   chatOpen = $state(false);
   chatReturnScreen: Screen = 'dashboard';
 
+  // Runtime platform (set from Rust at startup).
+  platform = $state<'windows' | 'android'>('windows');
+  viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1280);
+  /** Mobile "more" sheet (4+More bottom navigation). */
+  mobileMoreOpen = $state(false);
+
   // PDF export state.
   pdfBusy = $state(false);
   pdfResult = $state<PdfResult | null>(null);
+  /** Android in-app print document currently being rendered. */
+  printRequest = $state<{ section: string; token: string } | null>(null);
 
   toasts = $state<Toast[]>([]);
 
@@ -176,6 +186,18 @@ class AppStore {
 
   get hasAccount(): boolean {
     return this.accountId !== null;
+  }
+
+  get isAndroid(): boolean {
+    return this.platform === 'android';
+  }
+
+  get isMobile(): boolean {
+    return this.viewportWidth < 900;
+  }
+
+  updateViewport(): void {
+    if (typeof window !== 'undefined') this.viewportWidth = window.innerWidth;
   }
 
   get account(): AccountRecord | null {
@@ -240,15 +262,24 @@ class AppStore {
         await onSyncEvent((ev) => this.handleSyncEvent(ev));
         await onAssistantEvent((ev) => assistant.handleEvent(ev));
         await onNavigateEvent((ev) => this.handleNavigate(ev));
+        await onAppLock(() => void this.handleAppLock());
+        await onAndroidBack(() => void this.handleAndroidBack());
       } catch (e) {
         console.error('failed to bind backend events', e);
       }
+      this.updateViewport();
+      window.addEventListener('resize', () => this.updateViewport());
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') void this.handleResume();
+      });
     }
     try {
-      const [boot, sec] = await Promise.all([
+      const [boot, sec, runtime] = await Promise.all([
         api.bootstrap(),
         api.securityStatus().catch(() => ({ hasPin: false, locked: false })),
+        api.runtimeInfo().catch(() => null),
       ]);
+      if (runtime) this.platform = runtime.platform === 'android' ? 'android' : 'windows';
       this.hasPin = sec.hasPin;
       this.locked = boot.locked === true || sec.locked;
       if (!this.locked) {
@@ -404,6 +435,16 @@ class AppStore {
     }
   }
 
+  async shareCalendarResult(): Promise<void> {
+    const res = this.calendarResult;
+    if (!res) return;
+    try {
+      await api.shareExportedFile(res.path);
+    } catch (e) {
+      this.toast('error', toApiError(e).message, 6000);
+    }
+  }
+
   // ----------------------------------------------------------- quick search
 
   openQuickSearch(): void {
@@ -444,6 +485,27 @@ class AppStore {
     this.locked = s.locked;
   }
 
+  /** Clear all sensitive UI state and show the lock screen. */
+  lockLocal(): void {
+    this.locked = true;
+    this.accountId = null;
+    this.cached = null;
+    this.absence = null;
+    this.briefing = null;
+    this.gpa = null;
+    this.announcements = [];
+    this.announcementsCheckedAt = null;
+    this.quickSearchOpen = false;
+    this.chatOpen = false;
+    this.mobileMoreOpen = false;
+    this.screen = 'dashboard';
+    this.calendarResult = null;
+    this.pdfResult = null;
+    this.printRequest = null;
+    this.pdfBusy = false;
+    assistant.reset();
+  }
+
   async lockNow(): Promise<void> {
     if (!this.hasPin || this.locked) return;
     try {
@@ -457,21 +519,78 @@ class AppStore {
           /* ignore */
         }
       }
-      this.locked = true;
-      this.accountId = null;
-      this.cached = null;
-      this.absence = null;
-      this.briefing = null;
-      this.gpa = null;
-      this.announcements = [];
-      this.announcementsCheckedAt = null;
-      this.quickSearchOpen = false;
-      this.chatOpen = false;
-      this.screen = 'dashboard';
-      this.calendarResult = null;
-      assistant.reset();
+      this.lockLocal();
     } catch (e) {
       this.toast('error', toApiError(e).message);
+    }
+  }
+
+  /** Called when Android backgrounds the app while a PIN is configured. */
+  async handleAppLock(): Promise<void> {
+    if (assistant.streaming) {
+      try {
+        await assistant.cancel();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.lockLocal();
+  }
+
+  /** Refresh lock state when the app returns to the foreground. */
+  async handleResume(): Promise<void> {
+    if (!this.hasPin && !this.locked) return;
+    try {
+      const sec = await api.securityStatus();
+      this.hasPin = sec.hasPin;
+      if (sec.locked && !this.locked) {
+        await this.handleAppLock();
+      }
+    } catch {
+      /* keep the previous state */
+    }
+  }
+
+  /** Android system back: overlays -> screens -> background the task. */
+  async handleAndroidBack(): Promise<void> {
+    if (this.printRequest || this.pdfBusy) return;
+    if (typeof window !== 'undefined') {
+      const ev = new CustomEvent('cit-back', { cancelable: true });
+      window.dispatchEvent(ev);
+      if (ev.defaultPrevented) return;
+    }
+    if (this.quickSearchOpen) {
+      this.closeQuickSearch();
+      return;
+    }
+    if (this.pdfResult) {
+      this.pdfResult = null;
+      return;
+    }
+    if (this.calendarResult) {
+      this.calendarResult = null;
+      return;
+    }
+    if (this.chatOpen) {
+      this.closeChat();
+      return;
+    }
+    if (this.mobileMoreOpen) {
+      this.mobileMoreOpen = false;
+      return;
+    }
+    if (this.screen === 'chat') {
+      this.collapseChat();
+      return;
+    }
+    if (this.screen !== 'dashboard') {
+      this.go('dashboard');
+      return;
+    }
+    try {
+      await api.androidExitApp();
+    } catch {
+      /* nothing else to close */
     }
   }
 
@@ -665,6 +784,7 @@ class AppStore {
   // ------------------------------------------------------------ navigation
 
   go(screen: Screen): void {
+    this.mobileMoreOpen = false;
     if (screen === 'chat') {
       this.expandChat();
       return;
@@ -697,10 +817,12 @@ class AppStore {
     void assistant.refreshConversations();
   }
 
-  /** Return from the full-screen assistant to the previous screen and reopen the widget. */
+  /** Return from the full-screen assistant to the previous screen. */
   collapseChat(): void {
     this.screen = this.chatReturnScreen === 'chat' ? 'dashboard' : this.chatReturnScreen;
-    this.chatOpen = true;
+    // On mobile the assistant is a full-screen page opened from a FAB; going
+    // back should not reopen the floating widget.
+    this.chatOpen = !this.isMobile;
     void assistant.refreshConversations();
   }
 
@@ -711,14 +833,36 @@ class AppStore {
     const section = this.screen;
     if (this.pdfBusy || !PRINTABLE_SCREENS.has(section)) return;
     this.pdfBusy = true;
+    this.printRequest = null;
     try {
-      const res = await api.exportPdf(section, this.theme);
-      this.pdfResult = res;
+      if (this.isAndroid) {
+        // Android renders PrintDoc.svelte in the current WebView; PrintDoc calls
+        // print_ready(token), which drives the native print adapter.
+        const ticket = await api.beginExportPdf(section, this.theme);
+        this.printRequest = { section, token: ticket.token };
+      } else {
+        const res = await api.exportPdf(section, this.theme);
+        this.pdfResult = res;
+        this.pdfBusy = false;
+      }
     } catch (e) {
-      this.toast('error', toApiError(e).message, 6500);
-    } finally {
       this.pdfBusy = false;
+      this.printRequest = null;
+      this.toast('error', toApiError(e).message, 6500);
     }
+  }
+
+  /** Called by PrintDoc after the Android print adapter finished. */
+  finishAndroidPdf(res: PdfResult | null): void {
+    this.printRequest = null;
+    this.pdfBusy = false;
+    if (res) this.pdfResult = res;
+  }
+
+  failAndroidPdf(message: string): void {
+    this.printRequest = null;
+    this.pdfBusy = false;
+    this.toast('error', message, 6500);
   }
 
   async openPdfResult(): Promise<void> {
@@ -727,6 +871,16 @@ class AppStore {
     try {
       await api.openExportedFile(res.path);
       this.pdfResult = null;
+    } catch (e) {
+      this.toast('error', toApiError(e).message, 6000);
+    }
+  }
+
+  async sharePdfResult(): Promise<void> {
+    const res = this.pdfResult;
+    if (!res) return;
+    try {
+      await api.shareExportedFile(res.path);
     } catch (e) {
       this.toast('error', toApiError(e).message, 6000);
     }
@@ -977,6 +1131,10 @@ class AppStore {
     this.screen = 'dashboard';
     this.chatOpen = false;
     this.chatReturnScreen = 'dashboard';
+    this.mobileMoreOpen = false;
+    this.pdfResult = null;
+    this.printRequest = null;
+    this.pdfBusy = false;
     assistant.reset();
   }
 

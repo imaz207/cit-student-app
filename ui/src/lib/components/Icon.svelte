@@ -114,6 +114,8 @@
     <path d="M3 10v4h3l5 4V6l-5 4H3z" /><path d="M14 8.5a4 4 0 0 1 0 7" /><path d="M17 5a8 8 0 0 1 0 14" />
   {:else if name === 'bell'}
     <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" />
+  {:else if name === 'share'}
+    <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="m8.6 13.5 6.8 4" /><path d="m15.4 6.5-6.8 4" />
   {:else}
     <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16h.01" />
   {/if}

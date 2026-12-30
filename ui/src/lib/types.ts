@@ -617,3 +617,17 @@ export interface CalendarExportResult {
   fileName: string;
   events: number;
 }
+
+export interface RuntimeInfo {
+  platform: 'windows' | 'android' | string;
+  version: string;
+}
+
+export interface ExportTicket {
+  token: string;
+}
+
+export interface ReminderPermissionResult {
+  notifications: boolean;
+  exactAlarm: boolean;
+}

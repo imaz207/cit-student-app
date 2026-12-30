@@ -753,4 +753,133 @@
       text-align: start;
     }
   }
+  @media (max-width: 899px) {
+    .hero {
+      flex-direction: column;
+      gap: 12px;
+      padding: 16px;
+      border-radius: 18px;
+    }
+    .hero::after {
+      width: 180px;
+      height: 180px;
+      border-width: 24px;
+      bottom: -90px;
+    }
+    .hero-main {
+      gap: 12px;
+    }
+    .hero-photo {
+      width: 58px;
+      height: 58px;
+      border-radius: 18px;
+    }
+    .hero-photo-fallback {
+      font-size: 19px;
+    }
+    .hero-hi {
+      font-size: 12.5px;
+    }
+    .hero-name {
+      font-size: 20px;
+      line-height: 1.35;
+    }
+    .hero-chips {
+      gap: 5px;
+      margin-top: 7px;
+    }
+    .hero-chip {
+      font-size: 11.5px;
+      padding: 2px 8px;
+    }
+    .hero-side {
+      min-width: 0;
+      width: 100%;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 10px;
+      text-align: start;
+      padding: 9px 12px;
+      border-radius: 12px;
+    }
+    .hero-side-label {
+      font-size: 11.5px;
+    }
+    .hero-side-value {
+      font-size: 22px;
+    }
+    .hero-side-term {
+      font-size: 14px;
+    }
+    .hero-side-foot {
+      font-size: 11px;
+      flex-basis: 100%;
+    }
+    .dash-top {
+      gap: 12px;
+    }
+    .grid-metrics {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .stat-card {
+      flex-direction: column;
+      gap: 9px;
+      padding: 12px;
+      border-radius: 14px;
+    }
+    .stat-card .stat-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+    }
+    .stat-card .stat-icon :global(.icon) {
+      width: 18px;
+      height: 18px;
+    }
+    .stat-value {
+      font-size: 20px;
+    }
+    .stat-label {
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+    .absence-card {
+      width: 100%;
+      gap: 9px;
+      padding: 14px;
+      border-radius: 14px;
+    }
+    .absence-value {
+      font-size: 28px;
+    }
+    .absence-note {
+      display: none;
+    }
+    .ann-dash {
+      gap: 10px;
+    }
+    .ann-dash-list {
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+    .ann-dash-item {
+      padding: 11px 12px;
+    }
+    .ann-dash-title {
+      font-size: 14px;
+    }
+    .dash-cols {
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    .panels-col {
+      gap: 12px;
+    }
+    .panel-text {
+      font-size: 14.5px;
+    }
+  }
 </style>

@@ -22,6 +22,8 @@
   import CalendarDialog from './lib/components/CalendarDialog.svelte';
   import PrintDoc from './lib/components/PrintDoc.svelte';
   import PdfResultDialog from './lib/components/PdfResultDialog.svelte';
+  import BottomNav from './lib/components/BottomNav.svelte';
+  import MoreSheet from './lib/components/MoreSheet.svelte';
 
   // A hidden print window loads the app with `?print=<section>&token=...` and
   // renders only the print document (see src-tauri/src/pdf.rs).
@@ -101,6 +103,17 @@
 
 {#if printMode}
   <PrintDoc section={printSection!} token={printToken} />
+{:else if app.printRequest}
+  <div class="android-print-host">
+    <PrintDoc
+      section={app.printRequest.section}
+      token={app.printRequest.token}
+      themeOverride={app.theme}
+      android={true}
+      onDone={(res) => app.finishAndroidPdf(res)}
+      onError={(msg) => app.failAndroidPdf(msg)}
+    />
+  </div>
 {:else if !app.booted}
   <div class="splash">
     <img class="splash-logo" src="/logo.png" alt="" />
@@ -114,11 +127,18 @@
 {:else if !app.hasAccount}
   <Login />
 {:else}
-  <div class="shell">
-    <Sidebar />
+  <div class={{ shell: true, 'is-mobile': app.isMobile }}>
+    {#if !app.isMobile}
+      <Sidebar />
+    {/if}
     <div class="main">
-      <Topbar />
-      <main class={{ content: true, 'content-chat': app.screen === 'chat' }} bind:this={contentEl}>
+      {#if !(app.isMobile && app.screen === 'chat')}
+        <Topbar />
+      {/if}
+      <main
+        class={{ content: true, 'content-chat': app.screen === 'chat', 'content-mobile': app.isMobile }}
+        bind:this={contentEl}
+      >
         {#key app.screen}
           <div class={{ 'screen-view': true, 'screen-view-chat': app.screen === 'chat' }}>
             {#if app.screen === 'dashboard'}
@@ -149,6 +169,10 @@
       </main>
     </div>
     <AssistantWidget />
+    {#if app.isMobile && app.screen !== 'chat'}
+      <BottomNav />
+    {/if}
+    <MoreSheet />
     <PdfResultDialog />
     <CalendarDialog />
     <QuickSearch />
@@ -215,6 +239,13 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  .content-mobile {
+    padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+  }
+  .content-mobile.content-chat {
+    padding-bottom: 0;
   }
   .content-chat {
     overflow: hidden;
@@ -235,6 +266,11 @@
   .screen-view-chat > :global(*) {
     flex: 1;
     min-height: 0;
+  }
+  .android-print-host {
+    position: relative;
+    min-height: 100%;
+    background: #ffffff;
   }
   @keyframes view-in {
     from {

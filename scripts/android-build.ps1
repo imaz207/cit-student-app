@@ -1,0 +1,445 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Builds the CIT Student Android APK (universal: arm64-v8a, armeabi-v7a, x86_64).
+
+.DESCRIPTION
+  Prepares the generated Tauri Android project (src-tauri/gen/android), applies
+  the local build patches (path check for non-ASCII checkout folders, bundling
+  the private exports folder in the app FileProvider, Android launcher icons and
+  splash colours from icons/logo-1024.png, release signing via environment
+  variables so the keystore password never touches the repository), then runs
+  the Tauri CLI.
+
+  Release builds require the keystore created by scripts\android-keystore.ps1
+  under %USERPROFILE%\.android. The keystore and password are never committed
+  or uploaded to CI.
+
+.PARAMETER DebugBuild
+  Build a debug APK (x86_64 emulator testing) without release signing.
+
+.PARAMETER SkipChecks
+  Skip svelte-check / cargo tests before building.
+
+.PARAMETER NoCopy
+  Do not copy the finished APK into release\v<version>\.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\android-build.ps1 -DebugBuild
+  powershell -ExecutionPolicy Bypass -File scripts\android-build.ps1 -SkipChecks
+#>
+[CmdletBinding()]
+param(
+    [switch]$DebugBuild,
+    [switch]$SkipChecks,
+    [switch]$NoCopy
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+$env:PATH = $env:PATH -replace '"', ''
+
+function Write-Step([string]$Text) {
+    Write-Host ""
+    Write-Host "==> $Text" -ForegroundColor Cyan
+}
+
+function Stop-Build([string]$Text) {
+    Write-Host ""
+    Write-Host "FAILED: $Text" -ForegroundColor Red
+    exit 1
+}
+
+function Invoke-Checked([scriptblock]$Block, [string]$What) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $Block
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($code -ne 0) { Stop-Build "$What exited with code $code" }
+}
+
+function Write-Utf8([string]$Path, [string]$Text) {
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding($false)))
+}
+
+function Add-LineIfMissing([string]$Path, [string]$Line) {
+    $text = ''
+    if (Test-Path -LiteralPath $Path) { $text = [IO.File]::ReadAllText($Path) }
+    if ($text -notmatch [regex]::Escape($Line)) {
+        if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $text += "`n" }
+        $text += $Line + "`n"
+        Write-Utf8 $Path $text
+    }
+}
+
+# ------------------------------------------------------------ environment
+$jdk = $env:JAVA_HOME
+if (-not $jdk -or -not (Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe'))) {
+    $jdk = 'C:\Android\jdk\jdk-17.0.21.1+2'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe'))) {
+    Stop-Build 'JDK 17 not found. Set JAVA_HOME first.'
+}
+$env:JAVA_HOME = $jdk
+
+$sdk = $env:ANDROID_HOME
+if (-not $sdk -or -not (Test-Path -LiteralPath $sdk)) { $sdk = $env:ANDROID_SDK_ROOT }
+if (-not $sdk -or -not (Test-Path -LiteralPath $sdk)) { $sdk = 'C:\Android\sdk' }
+if (-not (Test-Path -LiteralPath $sdk)) { Stop-Build 'Android SDK not found. Set ANDROID_HOME first.' }
+$env:ANDROID_HOME = $sdk
+$env:ANDROID_SDK_ROOT = $sdk
+
+$ndk = $env:NDK_HOME
+if (-not $ndk -or -not (Test-Path -LiteralPath (Join-Path $ndk 'source.properties'))) {
+    $ndk = $null
+    $ndkRoot = Join-Path $sdk 'ndk'
+    if (Test-Path -LiteralPath $ndkRoot) {
+        $candidate = Get-ChildItem -LiteralPath $ndkRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+        if ($candidate) { $ndk = $candidate.FullName }
+    }
+}
+if (-not $ndk) { Stop-Build 'Android NDK not found. Set NDK_HOME first.' }
+$env:NDK_HOME = $ndk
+
+$nodeDir = 'C:\Program Files\nodejs'
+if ((Test-Path -LiteralPath (Join-Path $nodeDir 'node.exe')) -and ($env:PATH -notlike "*$nodeDir*")) {
+    $env:PATH = "$nodeDir;$env:PATH"
+}
+$buildTools = Get-ChildItem -LiteralPath (Join-Path $sdk 'build-tools') -Directory -ErrorAction SilentlyContinue |
+    Sort-Object Name -Descending | Select-Object -First 1
+$pathParts = @(
+    (Join-Path $jdk 'bin'),
+    (Join-Path $sdk 'platform-tools'),
+    (Join-Path $sdk 'cmdline-tools\latest\bin')
+)
+if ($buildTools) { $pathParts += $buildTools.FullName }
+$env:PATH = ($pathParts -join ';') + ';' + $env:PATH
+
+# Non-ASCII checkout paths break the NDK linker on Windows; route Cargo's
+# intermediate artifacts to an ASCII directory when needed.
+$hasNonAscii = [bool]($root -match '[^\x00-\x7F]')
+if ($hasNonAscii) {
+    $targetDir = $env:CARGO_TARGET_DIR
+    if (-not $targetDir -or ($targetDir -match '[^\x00-\x7F]')) {
+        $local = $env:LOCALAPPDATA
+        if (-not $local) { $local = $env:USERPROFILE }
+        $targetDir = Join-Path $local 'cit-android-target'
+        $env:CARGO_TARGET_DIR = $targetDir
+    }
+    Write-Host "Non-ASCII project path detected; CARGO_TARGET_DIR=$targetDir" -ForegroundColor DarkYellow
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $root 'ui\node_modules\@tauri-apps\cli\tauri.js'))) {
+    Stop-Build 'Frontend dependencies missing. Run: npm --prefix ui ci'
+}
+
+$conf = Get-Content -LiteralPath (Join-Path $root 'src-tauri\tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$version = [string]$conf.version
+if (-not $version) { Stop-Build 'Could not read the version from src-tauri\tauri.conf.json' }
+
+Write-Host "CIT Student Android build - version $version" -ForegroundColor White
+
+# ------------------------------------------------------------------ checks
+if (-not $SkipChecks) {
+    Write-Step 'Frontend type check (svelte-check)'
+    Invoke-Checked { npm --prefix ui run check } 'svelte-check'
+    Write-Step 'Workspace tests (cargo test)'
+    Invoke-Checked { cargo test --workspace } 'cargo test'
+}
+
+# ------------------------------------------------------- generated project
+$androidDir = Join-Path $root 'src-tauri\gen\android'
+if (-not (Test-Path -LiteralPath (Join-Path $androidDir 'app\build.gradle.kts'))) {
+    Write-Step 'Generating Android Studio project (tauri android init)'
+    Invoke-Checked { node ui\node_modules\@tauri-apps\cli\tauri.js android init --ci } 'tauri android init'
+}
+
+Write-Step 'Preparing Android project (clean native libs, patches, icons)'
+# Remove stale native libraries from previous builds/flavors so a universal
+# APK never packages an old debug .so or an unintended ABI.
+$jniLibs = Join-Path $androidDir 'app\src\main\jniLibs'
+if (Test-Path -LiteralPath $jniLibs) {
+    Remove-Item -LiteralPath $jniLibs -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $jniLibs | Out-Null
+
+# 1. Gradle path check + Kotlin compiler in-process fallback.
+$gradleProps = Join-Path $androidDir 'gradle.properties'
+Add-LineIfMissing $gradleProps 'android.overridePathCheck=true'
+
+# 2. FileProvider paths: let the app FileProvider share private exports and
+#    the in-app PDF preview (authority <applicationId>.fileprovider).
+$filePaths = Join-Path $androidDir 'app\src\main\res\xml\file_paths.xml'
+if (Test-Path -LiteralPath $filePaths) {
+    $fp = [IO.File]::ReadAllText($filePaths)
+    if ($fp -notmatch 'cit_exports') {
+        $fp = $fp -replace '</paths>', '  <files-path name="cit_exports" path="cit-exports/" />' + "`n</paths>"
+        Write-Utf8 $filePaths $fp
+    }
+}
+
+# 3. Gradle Rust build task: Gradle calls back into the running Tauri CLI via
+#    node for every target (the CLI builds the Rust library and copies it into
+#    jniLibs). Make sure the generated task invokes node.exe explicitly with
+#    the absolute path, since the template may record `node` without `.exe`.
+$buildTask = Join-Path $androidDir 'buildSrc\src\main\java\ly\edu\cit\student\kotlin\BuildTask.kt'
+if (Test-Path -LiteralPath $buildTask) {
+    $nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
+    if (-not $nodeCmd) { $nodeCmd = Get-Command node -ErrorAction SilentlyContinue }
+    if ($nodeCmd) {
+        $nodeEscaped = $nodeCmd.Source -replace '\\', '\\'
+        $bt = [IO.File]::ReadAllText($buildTask)
+        $bt2 = [regex]::Replace($bt, 'val executable = """[^"]*"""', ('val executable = """' + $nodeEscaped + '"""'), 1)
+        if ($bt2 -ne $bt) { Write-Utf8 $buildTask $bt2 }
+    }
+}
+
+# 4. Release signing via environment variables (no secrets in the repo).
+$appGradle = Join-Path $androidDir 'app\build.gradle.kts'
+if (Test-Path -LiteralPath $appGradle) {
+    $ag = [IO.File]::ReadAllText($appGradle)
+    if ($ag -notmatch 'CIT_ANDROID_KEYSTORE') {
+        $signingVars = @'
+val citKeystorePath = System.getenv("CIT_ANDROID_KEYSTORE") ?: ""
+val citKeystorePass = System.getenv("CIT_ANDROID_KS_PASS") ?: ""
+val citKeystoreAlias = System.getenv("CIT_ANDROID_KEY_ALIAS") ?: "cit-student"
+
+'@
+        $ag = $ag -replace '(?m)^android \{', ($signingVars + 'android {')
+        $signingConfig = @'
+    signingConfigs {
+        create("release") {
+            if (citKeystorePath.isNotEmpty()) {
+                storeFile = file(citKeystorePath)
+                storePassword = citKeystorePass
+                keyAlias = citKeystoreAlias
+                keyPassword = citKeystorePass
+            }
+        }
+    }
+    buildTypes {
+'@
+        $ag = $ag -replace '(?m)^    buildTypes \{', $signingConfig
+        $ag = $ag -replace '(?m)^        getByName\("release"\) \{', "        getByName(`"release`") {`n            signingConfig = signingConfigs.getByName(`"release`")"
+        Write-Utf8 $appGradle $ag
+    }
+    # Disable R8 shrinking/obfuscation for the release variant: the template
+    # enables it by default, but JNI classes, Tauri plugin reflection, Android
+    # Keystore helpers, WorkManager/Room and the android.print helpers rely on
+    # class names and are safer and more predictable unminified.
+    $ag = [IO.File]::ReadAllText($appGradle)
+    $ag2 = [regex]::Replace($ag, 'optimization\s*\{\s*enable\s*=\s*true\s*\}', "optimization {`n                enable = false`n            }")
+    if ($ag2 -ne $ag) { Write-Utf8 $appGradle $ag2 }
+}
+
+# 5. Launcher icons, adaptive icon and splash colours from the app logo.
+$logoSrc = Join-Path $root 'src-tauri\icons\logo-1024.png'
+if (-not (Test-Path -LiteralPath $logoSrc)) { Stop-Build "Logo not found: $logoSrc" }
+Add-Type -AssemblyName System.Drawing
+$resDir = Join-Path $androidDir 'app\src\main\res'
+$densities = @(
+    @{ name = 'mdpi'; legacy = 48; adaptive = 108 },
+    @{ name = 'hdpi'; legacy = 72; adaptive = 162 },
+    @{ name = 'xhdpi'; legacy = 96; adaptive = 216 },
+    @{ name = 'xxhdpi'; legacy = 144; adaptive = 324 },
+    @{ name = 'xxxhdpi'; legacy = 192; adaptive = 432 }
+)
+$logo = [System.Drawing.Image]::FromFile($logoSrc)
+try {
+    foreach ($d in $densities) {
+        $folder = Join-Path $resDir ("mipmap-" + $d.name)
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+
+        # Legacy square launcher icon.
+        $bmp = New-Object System.Drawing.Bitmap $d.legacy, $d.legacy
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $g.Clear([System.Drawing.Color]::Transparent)
+        $g.DrawImage($logo, 0, 0, $d.legacy, $d.legacy)
+        $g.Dispose()
+        $bmp.Save((Join-Path $folder 'ic_launcher.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+
+        # Legacy round launcher icon: circle crop of the logo (fills with the
+        # logo's brand orange and keeps the graduation cap centred).
+        $bmp = New-Object System.Drawing.Bitmap $d.legacy, $d.legacy
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $g.Clear([System.Drawing.Color]::Transparent)
+        $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+        $path.AddEllipse(0, 0, $d.legacy, $d.legacy)
+        $g.SetClip($path)
+        $g.DrawImage($logo, 0, 0, $d.legacy, $d.legacy)
+        $g.ResetClip()
+        $path.Dispose()
+        $g.Dispose()
+        $bmp.Save((Join-Path $folder 'ic_launcher_round.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+
+        # Adaptive icon foreground (full 108dp canvas; the orange background
+        # colour blends with the logo so any launcher mask looks clean).
+        $bmp = New-Object System.Drawing.Bitmap $d.adaptive, $d.adaptive
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $g.Clear([System.Drawing.Color]::Transparent)
+        $g.DrawImage($logo, 0, 0, $d.adaptive, $d.adaptive)
+        $g.Dispose()
+        $bmp.Save((Join-Path $folder 'ic_launcher_foreground.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+    }
+} finally {
+    $logo.Dispose()
+}
+
+$adaptiveXml = @'
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>
+'@
+$anydpi = Join-Path $resDir 'mipmap-anydpi-v26'
+New-Item -ItemType Directory -Force -Path $anydpi | Out-Null
+Write-Utf8 (Join-Path $anydpi 'ic_launcher.xml') $adaptiveXml
+Write-Utf8 (Join-Path $anydpi 'ic_launcher_round.xml') $adaptiveXml
+
+Write-Utf8 (Join-Path $resDir 'values\cit_app_colors.xml') @'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#EE7B34</color>
+    <color name="cit_splash_background">#F6F3EE</color>
+</resources>
+'@
+Write-Utf8 (Join-Path $resDir 'values-night\cit_app_colors.xml') @'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#EE7B34</color>
+    <color name="cit_splash_background">#131519</color>
+</resources>
+'@
+
+$themeXml = @'
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.cit_student_app" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/cit_splash_background</item>
+    </style>
+</resources>
+'@
+Write-Utf8 (Join-Path $resDir 'values\themes.xml') $themeXml
+Write-Utf8 (Join-Path $resDir 'values-night\themes.xml') $themeXml
+
+$themeV31 = @'
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.cit_student_app" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@color/cit_splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="android:windowBackground">@color/cit_splash_background</item>
+    </style>
+</resources>
+'@
+$v31 = Join-Path $resDir 'values-v31'
+$v31Night = Join-Path $resDir 'values-night-v31'
+New-Item -ItemType Directory -Force -Path $v31 | Out-Null
+New-Item -ItemType Directory -Force -Path $v31Night | Out-Null
+Write-Utf8 (Join-Path $v31 'themes.xml') $themeV31
+Write-Utf8 (Join-Path $v31Night 'themes.xml') $themeV31
+
+# ----------------------------------------------------------------- signing
+$keystore = Join-Path $env:USERPROFILE '.android\cit-student-release.jks'
+$passwordFile = Join-Path $env:USERPROFILE '.android\cit-student-keystore-password.txt'
+if (-not $DebugBuild) {
+    if (-not (Test-Path -LiteralPath $keystore) -or -not (Test-Path -LiteralPath $passwordFile)) {
+        Stop-Build 'Release keystore not found. Run scripts\android-keystore.ps1 first (and back up both files).'
+    }
+    $env:CIT_ANDROID_KEYSTORE = $keystore
+    $env:CIT_ANDROID_KS_PASS = ([IO.File]::ReadAllText($passwordFile)).Trim()
+    $env:CIT_ANDROID_KEY_ALIAS = 'cit-student'
+}
+
+try {
+    $targets = @('aarch64', 'armv7', 'x86_64')
+    if ($DebugBuild) { $targets = @('x86_64') }
+    $cliArgs = @('ui\node_modules\@tauri-apps\cli\tauri.js', 'android', 'build', '--apk', '--ci', '--target') + $targets
+    if ($DebugBuild) { $cliArgs += '--debug' }
+    Write-Step ("Building Android APK (" + ($(if ($DebugBuild) { 'debug' } else { 'release' })) + "; targets: " + ($targets -join ', ') + ")")
+    Invoke-Checked { & node @cliArgs } 'tauri android build'
+} finally {
+    Remove-Item Env:CIT_ANDROID_KEYSTORE -ErrorAction SilentlyContinue
+    Remove-Item Env:CIT_ANDROID_KS_PASS -ErrorAction SilentlyContinue
+    Remove-Item Env:CIT_ANDROID_KEY_ALIAS -ErrorAction SilentlyContinue
+}
+
+$profileDir = if ($DebugBuild) { 'debug' } else { 'release' }
+$apk = Join-Path $androidDir ("app\build\outputs\apk\universal\$profileDir\app-universal-$profileDir.apk")
+if (-not (Test-Path -LiteralPath $apk)) {
+    Stop-Build "APK not found at $apk"
+}
+
+# ------------------------------------------------------------ verification
+Write-Step 'Verifying APK (minSdk, ABIs, signature)'
+$aapt = $null
+if ($buildTools) {
+    $candidate = Join-Path $buildTools.FullName 'aapt.exe'
+    if (Test-Path -LiteralPath $candidate) { $aapt = $candidate }
+}
+# aapt is a native tool that cannot open paths containing non-ASCII
+# characters on Windows, so verify a temporary ASCII-path copy.
+$verifyApk = Join-Path $env:TEMP ("cit-student-verify-" + [guid]::NewGuid().ToString('N') + ".apk")
+Copy-Item -LiteralPath $apk -Destination $verifyApk -Force
+try {
+    if ($aapt) {
+        $badging = & $aapt dump badging $verifyApk 2>&1 | Out-String
+        if ($badging -notmatch "sdkVersion:'24'") { Stop-Build 'APK minSdk is not 24' }
+        $nativeLine = ''
+        if ($badging -match "native-code:([^\r\n]*)") { $nativeLine = $Matches[1] }
+        $expectedAbis = @('arm64-v8a', 'armeabi-v7a', 'x86_64')
+        if ($DebugBuild) { $expectedAbis = @('x86_64') }
+        foreach ($abi in $expectedAbis) {
+            if ($nativeLine -notmatch ("'" + [regex]::Escape($abi) + "'")) {
+                Stop-Build "APK is missing ABI $abi"
+            }
+        }
+        if (-not $DebugBuild -and $nativeLine -match "'x86'") {
+            Stop-Build 'Universal APK unexpectedly contains x86 libraries'
+        }
+    }
+    if (-not $DebugBuild -and $buildTools) {
+        $apksigner = Join-Path $buildTools.FullName 'apksigner.bat'
+        if (Test-Path -LiteralPath $apksigner) {
+            Invoke-Checked { & $apksigner verify --print-certs $verifyApk | Out-Host } 'apksigner verify'
+        }
+    }
+} finally {
+    Remove-Item -LiteralPath $verifyApk -Force -ErrorAction SilentlyContinue
+}
+
+$sizeMb = [math]::Round((Get-Item -LiteralPath $apk).Length / 1MB, 2)
+$hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+Write-Host ("  APK: {0} ({1} MB)" -f $apk, $sizeMb)
+Write-Host ("  sha256: {0}" -f $hash)
+
+if (-not $DebugBuild -and -not $NoCopy) {
+    $outDir = Join-Path $root "release\v$version"
+    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+    $apkName = "CIT-Student_${version}_universal.apk"
+    $apkOut = Join-Path $outDir $apkName
+    Copy-Item -LiteralPath $apk -Destination $apkOut -Force
+    Write-Host "Copied to release\v$version\$apkName" -ForegroundColor Green
+}

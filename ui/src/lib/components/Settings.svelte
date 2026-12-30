@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api, toApiError } from '../api';
   import { app } from '../stores/app.svelte';
   import { assistant } from '../stores/assistant.svelte';
@@ -148,6 +148,42 @@
     }
   }
 
+  interface SettingsSection {
+    key: string;
+    title: string;
+    desc: string;
+    icon: string;
+  }
+
+  const SECTIONS: SettingsSection[] = [
+    { key: 'account', title: 'الحساب والبيانات', desc: 'المزامنة والحساب المحفوظ وتسجيل الخروج', icon: 'user' },
+    { key: 'appearance', title: 'المظهر', desc: 'الوضع، الصورة الشخصية، والتحقق من التحديثات', icon: 'moon' },
+    { key: 'study', title: 'الدراسة والحرمان', desc: 'حد الحرمان وطريقة حساب الغياب', icon: 'percent' },
+    { key: 'reminders', title: 'التنبيهات والتذكيرات', desc: 'تذكير المحاضرات والامتحانات والإعلانات', icon: 'bell' },
+    { key: 'pin', title: 'قفل التطبيق برمز PIN', desc: 'حماية التطبيق برمز سري محلي', icon: 'lock' },
+    { key: 'assistant', title: 'المساعد الذكي', desc: 'المزوّد والمفتاح والموديل والأدوات', icon: 'sparkles' },
+    { key: 'privacy', title: 'الخصوصية والأمان', desc: 'كيف تُحفظ بياناتك وما الذي يُرسل', icon: 'shield' },
+  ];
+
+  let activeSection = $state<string | null>(null);
+  const activeSectionMeta = $derived(SECTIONS.find((s) => s.key === activeSection) ?? null);
+
+  function scrollContentTop(): void {
+    void tick().then(() => {
+      document.querySelector<HTMLElement>('.content')?.scrollTo({ top: 0 });
+    });
+  }
+
+  function openSection(key: string): void {
+    activeSection = key;
+    scrollContentTop();
+  }
+
+  function closeSection(): void {
+    activeSection = null;
+    scrollContentTop();
+  }
+
   onMount(() => {
     void (async () => {
       if (!assistant.settingsLoaded) {
@@ -162,6 +198,17 @@
     })();
     void loadReminders();
     void app.loadSecurity();
+  });
+
+  onMount(() => {
+    const onBack = (e: Event): void => {
+      if (app.isMobile && activeSection !== null) {
+        e.preventDefault();
+        closeSection();
+      }
+    };
+    window.addEventListener('cit-back', onBack);
+    return () => window.removeEventListener('cit-back', onBack);
   });
 
   // Check whether a key is stored whenever the selected provider changes.
@@ -285,7 +332,10 @@
       if (assistant.savedProviderId === draft.providerId) {
         assistant.hasApiKey = keyExists;
       }
-      keyMessage = { ok: true, text: 'تم حفظ المفتاح في Windows Credential Manager.' };
+      keyMessage = {
+        ok: true,
+        text: `تم حفظ المفتاح في ${app.isAndroid ? 'Android Keystore' : 'Windows Credential Manager'}.`,
+      };
       app.toast('success', 'تم حفظ مفتاح API.');
     } catch (e) {
       keyMessage = { ok: false, text: toApiError(e).message };
@@ -490,6 +540,20 @@
     remindersError = null;
     try {
       reminders = await api.remindersSettingsSet(next);
+      if (patch.enabled === true && app.isAndroid) {
+        try {
+          const perm = await api.androidRequestReminderPermissions();
+          if (!perm.notifications) {
+            app.toast(
+              'info',
+              'الإشعارات غير مسموحة حالياً. يمكنك السماح بها من إعدادات النظام لتصلك التذكيرات.',
+              6500,
+            );
+          }
+        } catch {
+          /* permission prompts are best-effort */
+        }
+      }
     } catch (e) {
       remindersError = toApiError(e).message;
       app.toast('error', toApiError(e).message, 6000);
@@ -503,7 +567,12 @@
     reminderTesting = true;
     try {
       await api.reminderTest();
-      app.toast('success', 'أُرسل إشعار تجريبي — تحقق من إشعارات Windows.');
+      app.toast(
+        'success',
+        app.isAndroid
+          ? 'أُرسل إشعار تجريبي — تحقق من شريط الإشعارات.'
+          : 'أُرسل إشعار تجريبي — تحقق من إشعارات Windows.',
+      );
     } catch (e) {
       app.toast('error', toApiError(e).message, 6000);
     } finally {
@@ -608,8 +677,40 @@
 <svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
 
 <div class="page settings-page">
+  {#if app.isMobile}
+    <div class="settings-mobile-head">
+      {#if activeSectionMeta}
+        <button type="button" class="set-back" onclick={closeSection}>
+          <Icon name="arrow-right" size={19} />
+          <span>الإعدادات</span>
+        </button>
+        <h1 class="set-page-title">{activeSectionMeta.title}</h1>
+      {:else}
+        <div class="set-home-title">
+          <span class="set-home-ic"><Icon name="settings" size={20} /></span>
+          <div>
+            <h1>الإعدادات</h1>
+            <p>{app.studentName || 'تطبيق الطالب'}</p>
+          </div>
+        </div>
+        <div class="settings-menu">
+          {#each SECTIONS as s (s.key)}
+            <button type="button" class="settings-row" onclick={() => openSection(s.key)}>
+              <span class="settings-row-ic"><Icon name={s.icon} size={20} /></span>
+              <span class="settings-row-text">
+                <span class="settings-row-title">{s.title}</span>
+                <span class="settings-row-desc">{s.desc}</span>
+              </span>
+              <span class="settings-row-arrow"><Icon name="chevron-left" size={18} /></span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+
   <!-- ================================================================ account -->
-  <section class="card">
+  <section class={{ card: true, 'settings-section': true, active: activeSection === 'account' }}>
     <div class="card-head">
       <div class="card-title"><Icon name="user" size={18} /> الحساب والبيانات</div>
       <button
@@ -770,7 +871,7 @@
   </section>
 
   <!-- ============================================================== appearance -->
-  <section class="card">
+  <section class={{ card: true, 'settings-section': true, active: activeSection === 'appearance' }}>
     <div class="card-head">
       <div class="card-title"><Icon name="moon" size={18} /> المظهر</div>
     </div>
@@ -836,18 +937,20 @@
       </label>
     </div>
 
-    <div class="shortcuts">
-      <div class="shortcuts-title">اختصارات لوحة المفاتيح</div>
-      <div class="shortcut-list">
-        <span class="shortcut"><kbd>Alt</kbd> + <kbd>1</kbd>…<kbd>9</kbd> التنقل بين الشاشات</span>
-        <span class="shortcut"><kbd>Ctrl</kbd> + <kbd>K</kbd> البحث السريع</span>
-        <span class="shortcut"><kbd>Esc</kbd> إغلاق البحث السريع أو المساعد العائم</span>
+    {#if !app.isMobile && !app.isAndroid}
+      <div class="shortcuts">
+        <div class="shortcuts-title">اختصارات لوحة المفاتيح</div>
+        <div class="shortcut-list">
+          <span class="shortcut"><kbd>Alt</kbd> + <kbd>1</kbd>…<kbd>9</kbd> التنقل بين الشاشات</span>
+          <span class="shortcut"><kbd>Ctrl</kbd> + <kbd>K</kbd> البحث السريع</span>
+          <span class="shortcut"><kbd>Esc</kbd> إغلاق البحث السريع أو المساعد العائم</span>
+        </div>
       </div>
-    </div>
+    {/if}
   </section>
 
   <!-- ============================================================ study / absence -->
-  <section class="card">
+  <section class={{ card: true, 'settings-section': true, active: activeSection === 'study' }}>
     <div class="card-head">
       <div class="card-title"><Icon name="percent" size={18} /> الدراسة والحرمان</div>
       <span class="chip chip-accent">
@@ -919,7 +1022,7 @@
   </section>
 
   <!-- ================================================================ reminders -->
-  <section class="card">
+  <section class={{ card: true, 'settings-section': true, active: activeSection === 'reminders' }}>
     <div class="card-head">
       <div class="card-title"><Icon name="bell" size={18} /> التنبيهات والتذكيرات</div>
       {#if reminders.enabled}
@@ -929,8 +1032,14 @@
       {/if}
     </div>
     <p class="lead muted">
-      تنبيهات سطح المكتب عبر Windows اختيارية ومتوقفة افتراضياً. عند تفعيلها يعمل التطبيق في شريط
-      النظام ويحدّث البيانات في الخلفية كل ساعة، ولا تُرسل أي بيانات إضافية إلى أي جهة.
+      {#if app.isAndroid}
+        تنبيهات التطبيق اختيارية ومتوقفة افتراضياً. عند تفعيلها يُحدّث التطبيق بياناتك في الخلفية
+        دورياً (كل ساعتين تقريباً) ويجدول تذكيرات محلية على الجهاز، ولا تُرسل أي بيانات إضافية إلى أي
+        جهة. نصوص الإشعارات عامة وآمنة على شاشة القفل.
+      {:else}
+        تنبيهات سطح المكتب عبر Windows اختيارية ومتوقفة افتراضياً. عند تفعيلها يعمل التطبيق في
+        شريط النظام ويحدّث البيانات في الخلفية كل ساعة، ولا تُرسل أي بيانات إضافية إلى أي جهة.
+      {/if}
     </p>
 
     {#if remindersError && !remindersLoaded}
@@ -958,8 +1067,13 @@
           <span class="switch-text">
             <span class="switch-title">تفعيل التذكيرات والعمل في الخلفية</span>
             <span class="switch-desc">
-              يُبقي التطبيق في شريط النظام عند إغلاق النافذة، ويجلب الإعلانات ويحدّث بياناتك دورياً
-              ليرسل التذكيرات. عند إيقافه يعود الإغلاق إلى إنهاء التطبيق.
+              {#if app.isAndroid}
+                يجدول تذكيرات المحاضرات والامتحانات محلياً ويحدّث الإعلانات وبياناتك في الخلفية
+                دورياً. عند إيقافه تُلغى التذكيرات المجدولة ويتوقف التحديث في الخلفية.
+              {:else}
+                يُبقي التطبيق في شريط النظام عند إغلاق النافذة، ويجلب الإعلانات ويحدّث بياناتك
+                دورياً ليرسل التذكيرات. عند إيقافه يعود الإغلاق إلى إنهاء التطبيق.
+              {/if}
             </span>
           </span>
         </label>
@@ -1026,22 +1140,24 @@
           </span>
         </label>
 
-        <label class="switch switch-row">
-          <input
-            type="checkbox"
-            checked={reminders.autostart}
-            disabled={!reminders.enabled || remindersSaving}
-            onchange={(e) => void updateReminders({ autostart: (e.target as HTMLInputElement).checked })}
-          />
-          <span class="switch-track"><span class="switch-thumb"></span></span>
-          <span class="switch-text">
-            <span class="switch-title">تشغيل التطبيق تلقائياً مع Windows</span>
-            <span class="switch-desc">
-              يبدأ التطبيق مع تسجيل الدخول إلى Windows ليعمل في الخلفية. يُلغى تلقائياً عند إيقاف
-              التذكيرات.
+        {#if !app.isAndroid}
+          <label class="switch switch-row">
+            <input
+              type="checkbox"
+              checked={reminders.autostart}
+              disabled={!reminders.enabled || remindersSaving}
+              onchange={(e) => void updateReminders({ autostart: (e.target as HTMLInputElement).checked })}
+            />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span class="switch-text">
+              <span class="switch-title">تشغيل التطبيق تلقائياً مع Windows</span>
+              <span class="switch-desc">
+                يبدأ التطبيق مع تسجيل الدخول إلى Windows ليعمل في الخلفية. يُلغى تلقائياً عند إيقاف
+                التذكيرات.
+              </span>
             </span>
-          </span>
-        </label>
+          </label>
+        {/if}
       </div>
 
       {#if remindersError}
@@ -1066,14 +1182,18 @@
           {/if}
         </button>
         <span class="hint">
-          يتطلب السماح بالإشعارات من إعدادات Windows. عند وجود قفل PIN لن تُرسل التذكيرات أثناء القفل.
+          {#if app.isAndroid}
+            يتطلب السماح بالإشعارات من إعدادات النظام. تُطلب الأذونات مرة واحدة عند تفعيل التذكيرات.
+          {:else}
+            يتطلب السماح بالإشعارات من إعدادات Windows. عند وجود قفل PIN لن تُرسل التذكيرات أثناء القفل.
+          {/if}
         </span>
       </div>
     {/if}
   </section>
 
   <!-- ================================================================ PIN lock -->
-  <section class="card">
+  <section class={{ card: true, 'settings-section': true, active: activeSection === 'pin' }}>
     <div class="card-head">
       <div class="card-title"><Icon name="lock" size={18} /> قفل التطبيق برمز PIN</div>
       {#if app.hasPin}
@@ -1084,8 +1204,10 @@
     </div>
     <p class="lead muted">
       حماية اختيارية إضافية على هذا الجهاز. يُخزَّن الرمز كبصمة <span class="ltr">Argon2id</span> مع
-      مِلح عشوائي في Windows Credential Manager، ولا تُخزَّن بياناتك كنص داخلية بسببه. عند التفعيل
-      يُطلب الرمز عند كل تشغيل وعند القفل اليدوي.
+      مِلح عشوائي في {app.isAndroid ? 'Android Keystore' : 'Windows Credential Manager'}، ولا تُخزَّن
+      بياناتك كنص داخلية بسببه. عند التفعيل يُطلب الرمز عند كل تشغيل وعند القفل اليدوي{app.isAndroid
+        ? ' وعند العودة من الخلفية'
+        : ''}.
     </p>
 
     {#if app.hasPin}
@@ -1167,8 +1289,8 @@
           <div class="confirm-text">
             <strong>إزالة قفل PIN من هذا الجهاز؟</strong>
             <span>
-              سيُحذف الرمز المشفّر من Windows Credential Manager ويُفتح التطبيق دون رمز عند التشغيل
-              القادم. أدخل الرمز الحالي للتأكيد.
+              سيُحذف الرمز المشفّر من {app.isAndroid ? 'Android Keystore' : 'Windows Credential Manager'}
+              ويُفتح التطبيق دون رمز عند التشغيل القادم. أدخل الرمز الحالي للتأكيد.
             </span>
             <input
               class="input input-ltr pin-remove-input"
@@ -1259,7 +1381,7 @@
   </section>
 
   <!-- =============================================================== assistant -->
-  <section class="card">
+  <section class={{ card: true, 'settings-section': true, active: activeSection === 'assistant' }}>
     <div class="card-head">
       <div class="card-title"><Icon name="sparkles" size={18} /> المساعد الذكي</div>
       {#if loaded}
@@ -1561,8 +1683,9 @@
             </div>
           {/if}
           <p class="hint">
-            يُحفظ المفتاح مشفّراً في Windows Credential Manager ولا يظهر مرة أخرى بعد الحفظ. يُحفظ
-            المفتاح تلقائياً عند نجاح اختبار الاتصال، ولا يُرسل إلا إلى عنوان الخدمة أعلاه.
+            يُحفظ المفتاح مشفّراً في {app.isAndroid ? 'Android Keystore' : 'Windows Credential Manager'}
+            ولا يظهر مرة أخرى بعد الحفظ. يُحفظ المفتاح تلقائياً عند نجاح اختبار الاتصال، ولا يُرسل إلا
+            إلى عنوان الخدمة أعلاه.
           </p>
         </div>
       </div>
@@ -1717,12 +1840,16 @@
   </section>
 
   <!-- ================================================================ privacy -->
-  <section class="card privacy-card">
+  <section class={{ card: true, 'privacy-card': true, 'settings-section': true, active: activeSection === 'privacy' }}>
     <div class="card-title"><Icon name="shield" size={18} /> الخصوصية والأمان</div>
     <ul class="privacy-list">
       <li>
         <Icon name="lock" size={15} />
-        <span>كلمة مرور المنظومة ومفتاح API يُحفظان مشفّرين في Windows Credential Manager على هذا الجهاز فقط.</span>
+        <span>
+          كلمة مرور المنظومة ومفتاح API يُحفظان مشفّرين في
+          {app.isAndroid ? 'تخزين مشفّر بمفتاح Android Keystore' : 'Windows Credential Manager'} على
+          هذا الجهاز فقط.
+        </span>
       </li>
       <li>
         <Icon name="shield" size={15} />
@@ -2639,6 +2766,128 @@
     .profile-sync {
       text-align: start;
       width: 100%;
+    }
+  }
+
+  /* -------------------------------------------------------- mobile settings */
+  .settings-mobile-head {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .set-home-title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 2px 2px 0;
+  }
+  .set-home-ic {
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    display: grid;
+    place-items: center;
+    background: var(--accent-soft);
+    color: var(--accent);
+    flex: none;
+  }
+  .set-home-title h1 {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--text);
+    line-height: 1.3;
+  }
+  .set-home-title p {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .settings-menu {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .settings-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 12px;
+    border-radius: 16px;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--text);
+    font-family: inherit;
+    text-align: start;
+    box-shadow: var(--shadow-sm);
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease;
+  }
+  .settings-row:active {
+    background: var(--bg-hover);
+  }
+  .settings-row-ic {
+    flex: none;
+    width: 42px;
+    height: 42px;
+    border-radius: 13px;
+    display: grid;
+    place-items: center;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .settings-row-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .settings-row-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .settings-row-desc {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-muted);
+  }
+  .settings-row-arrow {
+    flex: none;
+    display: inline-flex;
+    color: var(--text-faint);
+  }
+  .set-back {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 12px 0 8px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--accent);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .set-page-title {
+    font-size: 21px;
+    font-weight: 800;
+    color: var(--text);
+    padding: 0 2px;
+  }
+  @media (max-width: 899px) {
+    .settings-page .settings-section {
+      display: none;
+    }
+    .settings-page .settings-section.active {
+      display: block;
+    }
+    .settings-page {
+      gap: 12px;
     }
   }
 </style>

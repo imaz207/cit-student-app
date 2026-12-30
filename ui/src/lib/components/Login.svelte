@@ -198,8 +198,9 @@
       <p class="security-note">
         <Icon name="shield" size={15} />
         <span>
-          تُحفظ بيانات الدخول مشفّرة في Windows Credential Manager على هذا الجهاز فقط، ولا تُرسل
-          إلا إلى موقع الكلية الرسمي.
+          تُحفظ بيانات الدخول مشفّرة في
+          {app.isAndroid ? 'تخزين مشفّر بمفتاح Android Keystore' : 'Windows Credential Manager'} على
+          هذا الجهاز فقط، ولا تُرسل إلا إلى موقع الكلية الرسمي.
         </span>
       </p>
 

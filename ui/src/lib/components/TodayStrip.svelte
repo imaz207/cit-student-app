@@ -237,4 +237,23 @@
   .today-empty :global(.icon) {
     color: var(--success);
   }
+  @media (max-width: 899px) {
+    .today {
+      padding: 12px 14px;
+      gap: 8px;
+    }
+    .today-items {
+      grid-template-columns: 1fr;
+      gap: 7px;
+    }
+    .today-item {
+      padding: 10px;
+    }
+    .ti-title {
+      font-size: 14px;
+    }
+    .ti-sub {
+      font-size: 12px;
+    }
+  }
 </style>

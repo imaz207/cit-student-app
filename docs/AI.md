@@ -33,7 +33,8 @@
 
 ### مفاتيح API
 
-تُخزَّن في Windows Credential Manager تحت `ai-api-key:{provider_id}` — أي أن لكل مزوّد مفتاحه المستقل.
+تُخزَّن في مخزن أسرار النظام (Windows Credential Manager على Windows، وتخزين مشفّر بمفتاح Android
+Keystore على أندرويد) تحت `ai-api-key:{provider_id}` — أي أن لكل مزوّد مفتاحه المستقل.
 لا تُعاد للواجهة أبداً؛ الواجهة ترى فقط `has_key: bool` ونتيجة الاختبار.
 
 ## الإعدادات (`AiSettings`)

@@ -16,6 +16,7 @@ import type {
   BootstrapInfo,
   CachedData,
   CalendarExportResult,
+  ExportTicket,
   ChatMessage,
   ConnectionCheck,
   Conversation,
@@ -25,7 +26,9 @@ import type {
   LoginResult,
   NavigateEvent,
   PdfResult,
+  ReminderPermissionResult,
   RemindersSettings,
+  RuntimeInfo,
   SecurityStatus,
   StudySettings,
   SyncEvent,
@@ -182,13 +185,22 @@ export const api = {
   // -------------------------------------------------------------------- pdf
   exportPdf: (section: string, theme: 'light' | 'dark') =>
     call<PdfResult>('export_pdf', { section, theme }),
-  printReady: (token: string) => call<void>('print_ready', { token }),
+  beginExportPdf: (section: string, theme: 'light' | 'dark') =>
+    call<ExportTicket>('begin_export_pdf', { section, theme }),
+  printReady: (token: string) => call<PdfResult | null>('print_ready', { token }),
   openExportedFile: (path: string) => call<void>('open_exported_file', { path }),
+  shareExportedFile: (path: string) => call<void>('share_exported_file', { path }),
 
   // ----------------------------------------------------------------- update
   checkUpdate: () => call<UpdateInfo>('check_update'),
   openLatestRelease: () => call<void>('open_latest_release'),
   openFeedback: () => call<void>('open_feedback'),
+
+  // ---------------------------------------------------------------- runtime
+  runtimeInfo: () => call<RuntimeInfo>('runtime_info'),
+  androidRequestReminderPermissions: () =>
+    call<ReminderPermissionResult>('android_request_reminder_permissions'),
+  androidExitApp: () => call<void>('android_exit_app'),
 };
 
 export function onSyncEvent(cb: (ev: SyncEvent) => void): Promise<UnlistenFn> {
@@ -201,4 +213,12 @@ export function onAssistantEvent(cb: (ev: TurnEvent) => void): Promise<UnlistenF
 
 export function onNavigateEvent(cb: (ev: NavigateEvent) => void): Promise<UnlistenFn> {
   return subscribe<NavigateEvent>('navigate', cb);
+}
+
+export function onAppLock(cb: () => void): Promise<UnlistenFn> {
+  return subscribe<boolean>('app-lock', () => cb());
+}
+
+export function onAndroidBack(cb: () => void): Promise<UnlistenFn> {
+  return subscribe<boolean>('android-back', () => cb());
 }

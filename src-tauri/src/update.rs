@@ -7,6 +7,8 @@ use std::cmp::Ordering;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+use tauri_plugin_opener::OpenerExt;
 
 use crate::error::AppError;
 
@@ -146,43 +148,19 @@ pub async fn check_update() -> Result<UpdateInfo, AppError> {
 /// Open the public "latest release" page in the user's default browser.
 /// The URL is a compile-time constant, never taken from the frontend.
 #[tauri::command]
-pub fn open_latest_release() -> Result<(), AppError> {
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("rundll32.exe")
-            .args(["url.dll,FileProtocolHandler", LATEST_RELEASE_URL])
-            .spawn()
-            .map(|_| ())
-            .map_err(|_| AppError::new("open_failed", "تعذّر فتح صفحة التنزيل في المتصفح."))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(AppError::new(
-            "unsupported",
-            "فتح المتصفح غير مدعوم على هذا النظام.",
-        ))
-    }
+pub async fn open_latest_release(app: AppHandle) -> Result<(), AppError> {
+    app.opener()
+        .open_url(LATEST_RELEASE_URL, None::<&str>)
+        .map_err(|_| AppError::new("open_failed", "تعذّر فتح صفحة التنزيل في المتصفح."))
 }
 
 /// Open the public issue tracker so the user can send feedback.
 /// The URL is a compile-time constant, never taken from the frontend.
 #[tauri::command]
-pub fn open_feedback() -> Result<(), AppError> {
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("rundll32.exe")
-            .args(["url.dll,FileProtocolHandler", FEEDBACK_URL])
-            .spawn()
-            .map(|_| ())
-            .map_err(|_| AppError::new("open_failed", "تعذّر فتح صفحة الملاحظات في المتصفح."))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(AppError::new(
-            "unsupported",
-            "فتح المتصفح غير مدعوم على هذا النظام.",
-        ))
-    }
+pub async fn open_feedback(app: AppHandle) -> Result<(), AppError> {
+    app.opener()
+        .open_url(FEEDBACK_URL, None::<&str>)
+        .map_err(|_| AppError::new("open_failed", "تعذّر فتح صفحة الملاحظات في المتصفح."))
 }
 
 #[cfg(test)]

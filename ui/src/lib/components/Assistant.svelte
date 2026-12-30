@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { toApiError } from '../api';
   import { app } from '../stores/app.svelte';
   import { assistant } from '../stores/assistant.svelte';
@@ -30,6 +30,22 @@
   let confirmId = $state<string | null>(null);
   let actionError = $state<string | null>(null);
   let showHistory = $state(false);
+  let showMobileDrawer = $state(false);
+
+  onMount(() => {
+    const onBack = (e: Event): void => {
+      if (compact || !app.isMobile || app.screen !== 'chat') return;
+      if (showMobileDrawer) {
+        e.preventDefault();
+        showMobileDrawer = false;
+      } else {
+        e.preventDefault();
+        app.collapseChat();
+      }
+    };
+    window.addEventListener('cit-back', onBack);
+    return () => window.removeEventListener('cit-back', onBack);
+  });
 
   const ready = $derived(assistant.configured);
   const convs = $derived(
@@ -128,6 +144,7 @@
     editingId = null;
     confirmId = null;
     showHistory = false;
+    showMobileDrawer = false;
     scrollToBottom(true);
     textarea?.focus();
   }
@@ -136,12 +153,14 @@
     if (assistant.streaming || assistant.loadingMessages) return;
     if (id === assistant.currentId) {
       showHistory = false;
+      showMobileDrawer = false;
       return;
     }
     editingId = null;
     confirmId = null;
     actionError = null;
     showHistory = false;
+    showMobileDrawer = false;
     void assistant.openConversation(id);
   }
 
@@ -162,6 +181,8 @@
     if (e.key !== 'Escape') return;
     if (showHistory) {
       showHistory = false;
+    } else if (showMobileDrawer) {
+      showMobileDrawer = false;
     } else if (compact && app.chatOpen) {
       app.closeChat();
     }
@@ -225,8 +246,17 @@
 <svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
 
 <div class={{ assistant: true, 'is-compact': compact }}>
+  {#if !compact && app.isMobile && showMobileDrawer}
+    <button
+      type="button"
+      class="drawer-backdrop"
+      onclick={() => (showMobileDrawer = false)}
+      aria-label="إغلاق المحادثات"
+      tabindex="-1"
+    ></button>
+  {/if}
   {#if !compact}
-  <aside class="conv-panel" aria-label="المحادثات">
+  <aside class={{ 'conv-panel': true, 'mobile-open': showMobileDrawer }} aria-label="المحادثات">
     <div class="cp-head">
       <div class="cp-title"><Icon name="folder" size={16} /> المحادثات</div>
       <button
@@ -333,6 +363,17 @@
           >
             <Icon name="history" size={18} />
           </button>
+        {:else if app.isMobile}
+          <button
+            type="button"
+            class={{ 'icon-btn': true, 'mobile-drawer-btn': true, active: showMobileDrawer }}
+            onclick={() => (showMobileDrawer = !showMobileDrawer)}
+            title="المحادثات"
+            aria-label="المحادثات"
+            aria-expanded={showMobileDrawer}
+          >
+            <Icon name="history" size={19} />
+          </button>
         {/if}
         <div class="chat-title">{title}</div>
         {#if assistant.settings.model}
@@ -372,11 +413,16 @@
         {:else}
           <button
             type="button"
-            class="btn btn-ghost btn-sm"
+            class={app.isMobile ? 'icon-btn mobile-back-btn' : 'btn btn-ghost btn-sm'}
             onclick={() => app.collapseChat()}
-            title="تصغير إلى النافذة العائمة"
+            title={app.isMobile ? 'رجوع' : 'تصغير إلى النافذة العائمة'}
+            aria-label={app.isMobile ? 'رجوع' : undefined}
           >
-            <Icon name="chevron-down" size={16} /> تصغير
+            {#if app.isMobile}
+              <Icon name="arrow-right" size={19} />
+            {:else}
+              <Icon name="chevron-down" size={16} /> تصغير
+            {/if}
           </button>
         {/if}
       </div>
@@ -473,8 +519,9 @@
                 <li>
                   <span>2</span>
                   <div>
-                    <strong>اضغط «اختبار الاتصال»</strong> — يُحفظ المفتاح مشفّراً في Windows
-                    Credential Manager ولا يُرسل إلا إلى مزوّدك.
+                    <strong>اضغط «اختبار الاتصال»</strong> — يُحفظ المفتاح مشفّراً في
+                    {app.isAndroid ? 'Android Keystore' : 'Windows Credential Manager'} ولا يُرسل إلا
+                    إلى مزوّدك.
                   </div>
                 </li>
                 <li>
@@ -1553,6 +1600,95 @@
     }
     .composer-wrap {
       padding: 10px 16px;
+    }
+  }
+  @media (max-width: 899px) {
+    .assistant {
+      position: relative;
+    }
+    .assistant:not(.is-compact) .conv-panel {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      inset-inline-start: 0;
+      z-index: 40;
+      width: min(84%, 310px);
+      transform: translateX(105%);
+      transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+      box-shadow: var(--shadow-lg);
+      border-inline-end: none;
+      border-inline-start: 1px solid var(--border);
+      background: var(--bg);
+      visibility: hidden;
+    }
+    .assistant:not(.is-compact) .conv-panel.mobile-open {
+      transform: translateX(0);
+      visibility: visible;
+    }
+    .drawer-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 30;
+      padding: 0;
+      border: none;
+      background: rgba(15, 17, 21, 0.46);
+      backdrop-filter: blur(2px);
+    }
+    .assistant:not(.is-compact) .chat {
+      flex: 1;
+      min-width: 0;
+      width: 100%;
+    }
+    .chat-head {
+      min-height: calc(56px + env(safe-area-inset-top, 0px));
+      padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
+      background: var(--bg);
+    }
+    .chat-title {
+      font-size: 15.5px;
+    }
+    .mobile-drawer-btn,
+    .mobile-back-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: var(--bg-soft);
+      color: var(--text);
+    }
+    .head-actions {
+      gap: 4px;
+    }
+    .head-actions .icon-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+    }
+    .thread {
+      padding: 14px 12px;
+    }
+    .composer-wrap {
+      padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+      background: var(--bg);
+    }
+    .conv-list {
+      padding: 0 10px calc(14px + env(safe-area-inset-bottom, 0px));
+    }
+    .conv-item {
+      padding: 6px 6px;
+    }
+    .conv-actions {
+      opacity: 1;
+    }
+    .suggestion-grid {
+      grid-template-columns: 1fr;
+    }
+    .welcome h2,
+    .setup-card h2 {
+      font-size: 21px;
+    }
+    .welcome p,
+    .setup-card p {
+      font-size: 14.5px;
     }
   }
 </style>

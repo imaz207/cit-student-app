@@ -1,8 +1,9 @@
 //! Secret storage abstraction.
 //!
-//! Production uses the Windows Credential Manager (via `keyring`). Tests use
-//! [`MemorySecretStore`]. Secrets (passwords, session ids, AI API keys) are
-//! never written to SQLite, settings, logs or the frontend.
+//! On Windows production uses the Windows Credential Manager (via `keyring`).
+//! On Android the app provides an Android Keystore backed implementation.
+//! Tests use [`MemorySecretStore`]. Secrets (passwords, session ids, AI API
+//! keys) are never written to SQLite, settings, logs or the frontend.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -58,8 +59,10 @@ pub trait SecretStore: Send + Sync {
 }
 
 /// Windows Credential Manager backed store (per Windows user).
+#[cfg(windows)]
 pub struct WindowsSecretStore;
 
+#[cfg(windows)]
 impl SecretStore for WindowsSecretStore {
     fn get(&self, key: &str) -> Result<Option<String>, CoreError> {
         let entry = keyring::Entry::new(SERVICE_NAME, key).map_err(CoreError::secret)?;

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
-  import { api, enableMockMode } from '../api';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import { api, enableMockMode, toApiError } from '../api';
   import {
     AR_MONTHS,
     ATTENDANCE_LABELS,
@@ -19,9 +19,23 @@
     splitSlot,
     weekdayAr,
   } from '../format';
-  import type { CachedData, Exam, TimetableCell } from '../types';
+  import type { CachedData, Exam, PdfResult, TimetableCell } from '../types';
 
-  let { section, token }: { section: string; token: string } = $props();
+  let {
+    section,
+    token,
+    themeOverride = null,
+    android = false,
+    onDone,
+    onError,
+  }: {
+    section: string;
+    token: string;
+    themeOverride?: 'light' | 'dark' | null;
+    android?: boolean;
+    onDone?: (res: PdfResult | null) => void;
+    onError?: (message: string) => void;
+  } = $props();
 
   const TITLES: Record<string, string> = {
     dashboard: 'الملخص الدراسي',
@@ -38,7 +52,8 @@
   const pad2 = (n: number): string => (n < 10 ? `0${n}` : `${n}`);
   const generatedLabel = `${formatDateObj(generatedAt)}، ${pad2(generatedAt.getHours())}:${pad2(generatedAt.getMinutes())}`;
 
-  function initialTheme(): 'light' | 'dark' {
+  function initialTheme(override: 'light' | 'dark' | null = null): 'light' | 'dark' {
+    if (override === 'dark' || override === 'light') return override;
     try {
       const q = new URLSearchParams(location.search).get('theme');
       if (q === 'dark' || q === 'light') return q;
@@ -58,7 +73,8 @@
   let error = $state<string | null>(null);
   let ready = $state(false);
   let showPhoto = $state(true);
-  let theme = $state<'light' | 'dark'>(initialTheme());
+  // svelte-ignore state_referenced_locally
+  let theme = $state<'light' | 'dark'>(initialTheme(themeOverride));
 
   const title = $derived(TITLES[section] ?? 'مستند');
   const dash = $derived(cached?.dashboard ?? null);
@@ -144,12 +160,29 @@
       ready = true;
       await tick();
       await new Promise((resolve) => setTimeout(resolve, 100));
-      try {
-        await api.printReady(token);
-      } catch {
-        /* probe / mock mode */
+      if (android) {
+        try {
+          const res = await api.printReady(token);
+          if (res) onDone?.(res);
+          else onError?.('تعذّر إنشاء ملف PDF. حاول مرة أخرى.');
+        } catch (e) {
+          onError?.(toApiError(e).message);
+        }
+      } else {
+        try {
+          await api.printReady(token);
+        } catch {
+          /* probe / mock mode */
+        }
       }
     })();
+  });
+
+  onDestroy(() => {
+    for (const el of [document.documentElement, document.body]) {
+      el.classList.remove('print-mode', 'print-dark', 'print-light');
+    }
+    document.documentElement.dataset.theme = initialTheme(null);
   });
 
   function gridCol(cell: TimetableCell, total: number): string {

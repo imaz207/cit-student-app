@@ -9,6 +9,10 @@
   function onKeydown(e: KeyboardEvent): void {
     if (e.key === 'Escape' && app.pdfResult) close();
   }
+
+  async function share(): Promise<void> {
+    await app.sharePdfResult();
+  }
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -26,20 +30,33 @@
     >
       <div class="pdf-icon"><Icon name="check" size={26} /></div>
       <h2 id="pdf-dialog-title">تم إنشاء ملف PDF بنجاح</h2>
-      <p class="pdf-sub">حُفظ المستند المصمم في مجلد المستندات ضمن <span class="ltr">CIT Student</span>.</p>
+      {#if app.isAndroid}
+        <p class="pdf-sub">
+          حُفظ المستند المصمم في مجلد التنزيلات ضمن <span class="ltr">Downloads/CIT Student</span>.
+        </p>
+      {:else}
+        <p class="pdf-sub">حُفظ المستند المصمم في مجلد المستندات ضمن <span class="ltr">CIT Student</span>.</p>
+      {/if}
 
       <div class="pdf-file">
         <span class="pdf-file-ic"><Icon name="printer" size={17} /></span>
         <div class="pdf-file-info">
           <span class="pdf-file-name">{res.fileName}</span>
-          <span class="pdf-file-path ltr" title={res.path}>{res.path}</span>
+          <span class="pdf-file-path ltr" title={res.path}>
+            {app.isAndroid ? `Downloads/CIT Student/${res.fileName}` : res.path}
+          </span>
         </div>
       </div>
 
       <div class="pdf-actions">
         <button type="button" class="btn btn-primary" onclick={() => app.openPdfResult()}>
-          <Icon name="expand" size={15} /> فتح الملف
+          <Icon name="expand" size={15} /> {app.isAndroid ? 'معاينة الملف' : 'فتح الملف'}
         </button>
+        {#if app.isAndroid}
+          <button type="button" class="btn btn-outline" onclick={share}>
+            <Icon name="share" size={15} /> مشاركة
+          </button>
+        {/if}
         <button type="button" class="btn btn-outline" onclick={close}>إغلاق</button>
       </div>
     </div>
