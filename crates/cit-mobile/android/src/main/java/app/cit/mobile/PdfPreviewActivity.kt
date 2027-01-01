@@ -23,13 +23,37 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
- * In-app PDF preview rendered with Android's [PdfRenderer]. Provides share,
- * open-in-another-app and close actions without leaving the app first.
+ * In-app PDF preview rendered with Android's [PdfRenderer]. Pages are rendered
+ * lazily around the visible scroll viewport and old page bitmaps are recycled,
+ * so large documents do not keep every page in memory at once.
  */
 class PdfPreviewActivity : AppCompatActivity() {
-    private var worker: Thread? = null
+    private val io = Executors.newSingleThreadExecutor()
+    @Volatile private var closed = false
+
+    private lateinit var scrollView: ScrollView
+    private lateinit var pages: LinearLayout
+    private lateinit var progress: ProgressBar
+
+    private var pdfDescriptor: ParcelFileDescriptor? = null
+    private var pdfRenderer: PdfRenderer? = null
+
+    private var pageWidths: IntArray = IntArray(0)
+    private var pageHeights: IntArray = IntArray(0)
+    private val pageViews = mutableListOf<ImageView>()
+    private val pageBitmaps = mutableListOf<Bitmap?>()
+    private val pageLoaded = mutableListOf<Boolean>()
+    private val pagePending = mutableListOf<Boolean>()
+
+    @Volatile private var wantedStart = 0
+    @Volatile private var wantedEnd = -1
+    private var firstPageShown = false
+    private var errorShown = false
+    private var renderWidth = 0
+    private var pageGap = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,26 +131,26 @@ class PdfPreviewActivity : AppCompatActivity() {
                 1f,
             )
         }
-        val scroll = ScrollView(this).apply {
+        scrollView = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#E5E7EB"))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             )
         }
-        val pages = LinearLayout(this).apply {
+        pages = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        scroll.addView(pages)
-        val progress = ProgressBar(this).apply {
+        scrollView.addView(pages)
+        progress = ProgressBar(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER,
             )
         }
-        content.addView(scroll)
+        content.addView(scrollView)
         content.addView(progress)
         root.addView(content)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -139,62 +163,230 @@ class PdfPreviewActivity : AppCompatActivity() {
         WindowInsetsControllerCompat(window, root).isAppearanceLightStatusBars = false
         ViewCompat.requestApplyInsets(root)
 
-        val renderWidth = (resources.displayMetrics.widthPixels - dp(16)).coerceIn(320, 1600)
-        worker = Thread {
-            var descriptor: ParcelFileDescriptor? = null
-            var renderer: PdfRenderer? = null
+        renderWidth = (resources.displayMetrics.widthPixels - dp(16)).coerceIn(320, 1600)
+        pageGap = dp(8)
+        scrollView.setOnScrollChangeListener { _, _, _, _, _ -> updateVisiblePages() }
+        loadMetadata(file)
+    }
+
+    /** Reads page dimensions only; bitmaps are rendered on demand later. */
+    private fun loadMetadata(file: File) {
+        io.execute {
             try {
-                descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                renderer = PdfRenderer(descriptor)
+                val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                pdfDescriptor = descriptor
+                val renderer = PdfRenderer(descriptor)
+                pdfRenderer = renderer
+                if (closed) {
+                    closeRenderer()
+                    return@execute
+                }
                 val count = renderer.pageCount
+                if (count <= 0) {
+                    closeRenderer()
+                    runOnUiThread { if (!closed) showError() }
+                    return@execute
+                }
+                val widths = IntArray(count)
+                val heights = IntArray(count)
                 for (index in 0 until count) {
-                    if (isFinishing || isDestroyed) break
-                    val page = renderer.openPage(index)
-                    var width = renderWidth
-                    var height = ((width.toFloat() / page.width) * page.height).toInt().coerceAtLeast(1)
-                    val maxHeight = 6000
-                    if (height > maxHeight) {
-                        height = maxHeight
-                        width = ((height.toFloat() / page.height) * page.width).toInt().coerceAtLeast(1)
+                    if (closed) {
+                        closeRenderer()
+                        return@execute
                     }
-                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    val page = renderer.openPage(index)
+                    try {
+                        if (page.width <= 0 || page.height <= 0) {
+                            widths[index] = renderWidth
+                            heights[index] = renderWidth
+                            continue
+                        }
+                        val ratio = page.height.toFloat() / page.width.toFloat()
+                        var width = renderWidth
+                        var height = (width * ratio).toInt().coerceAtLeast(1)
+                        if (height > MAX_PAGE_HEIGHT_PX) {
+                            height = MAX_PAGE_HEIGHT_PX
+                            width = (height / ratio).toInt().coerceAtLeast(1)
+                        }
+                        widths[index] = width
+                        heights[index] = height
+                    } finally {
+                        runCatching { page.close() }
+                    }
+                }
+                runOnUiThread {
+                    if (!closed) setupPages(widths, heights)
+                }
+            } catch (_: Exception) {
+                closeRenderer()
+                runOnUiThread { if (!closed) showError() }
+            }
+        }
+    }
+
+    private fun setupPages(widths: IntArray, heights: IntArray) {
+        pageWidths = widths
+        pageHeights = heights
+        pageViews.clear()
+        pageBitmaps.clear()
+        pageLoaded.clear()
+        pagePending.clear()
+        pages.removeAllViews()
+        for (index in 0 until heights.size) {
+            val image = ImageView(this).apply {
+                adjustViewBounds = true
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setBackgroundColor(Color.WHITE)
+                elevation = dp(2).toFloat()
+                contentDescription = "صفحة ${index + 1}"
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    heights[index],
+                ).apply { bottomMargin = pageGap }
+            }
+            pages.addView(image)
+            pageViews.add(image)
+            pageBitmaps.add(null)
+            pageLoaded.add(false)
+            pagePending.add(false)
+        }
+        scrollView.post { updateVisiblePages() }
+    }
+
+    private fun updateVisiblePages() {
+        if (pageViews.isEmpty()) return
+        val viewportTop = scrollView.scrollY - scrollView.height / 3
+        val viewportBottom = scrollView.scrollY + scrollView.height + scrollView.height / 3
+        val keepTop = scrollView.scrollY - scrollView.height * 2
+        val keepBottom = scrollView.scrollY + scrollView.height * 3
+
+        var y = pages.paddingTop
+        var firstVisible = -1
+        var lastVisible = -1
+        for (index in pageViews.indices) {
+            val height = pageHeights[index]
+            val top = y
+            val bottom = top + height
+            y = bottom + pageGap
+            if (bottom >= viewportTop && top <= viewportBottom) {
+                if (firstVisible < 0) firstVisible = index
+                lastVisible = index
+            }
+        }
+        wantedStart = if (firstVisible < 0) 0 else firstVisible
+        wantedEnd = if (lastVisible < 0) -1 else lastVisible
+
+        y = pages.paddingTop
+        for (index in pageViews.indices) {
+            val height = pageHeights[index]
+            val top = y
+            val bottom = top + height
+            y = bottom + pageGap
+            val visible = index in wantedStart..wantedEnd
+            if (visible && !pageLoaded[index] && !pagePending[index]) requestPage(index)
+            if (!visible && (bottom < keepTop || top > keepBottom)) {
+                recyclePage(index)
+            }
+        }
+    }
+
+    private fun requestPage(index: Int) {
+        if (index !in pageViews.indices || pagePending[index] || pageLoaded[index]) return
+        pagePending[index] = true
+        io.execute {
+            if (closed) return@execute
+            if (!isWanted(index)) {
+                runOnUiThread { clearPending(index) }
+                return@execute
+            }
+            val renderer = pdfRenderer
+            if (renderer == null) {
+                runOnUiThread { clearPending(index) }
+                return@execute
+            }
+            var bitmap: Bitmap? = null
+            try {
+                val page = renderer.openPage(index)
+                try {
+                    bitmap = Bitmap.createBitmap(
+                        pageWidths[index],
+                        pageHeights[index],
+                        Bitmap.Config.ARGB_8888,
+                    )
                     bitmap.eraseColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    page.close()
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) {
-                            bitmap.recycle()
-                            return@runOnUiThread
-                        }
-                        val image = ImageView(this).apply {
-                            setImageBitmap(bitmap)
-                            adjustViewBounds = true
-                            scaleType = ImageView.ScaleType.FIT_CENTER
-                            layoutParams = LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.MATCH_PARENT,
-                                LinearLayout.LayoutParams.WRAP_CONTENT,
-                            ).apply { bottomMargin = dp(8) }
-                            setBackgroundColor(Color.WHITE)
-                            elevation = dp(2).toFloat()
-                        }
-                        pages.addView(image)
+                } finally {
+                    runCatching { page.close() }
+                }
+                val rendered = bitmap ?: return@execute
+                if (closed || !isWanted(index)) {
+                    rendered.recycle()
+                    runOnUiThread { clearPending(index) }
+                    return@execute
+                }
+                runOnUiThread {
+                    if (closed || index !in pageViews.indices) {
+                        rendered.recycle()
+                        return@runOnUiThread
+                    }
+                    if (!isWanted(index) || pageLoaded[index]) {
+                        rendered.recycle()
+                        pagePending[index] = false
+                        return@runOnUiThread
+                    }
+                    pageViews[index].setImageBitmap(rendered)
+                    pageBitmaps[index] = rendered
+                    pageLoaded[index] = true
+                    pagePending[index] = false
+                    if (!firstPageShown) {
+                        firstPageShown = true
                         progress.visibility = View.GONE
                     }
                 }
-                runOnUiThread {
-                    if (!isFinishing && !isDestroyed) progress.visibility = View.GONE
-                }
             } catch (_: Exception) {
+                bitmap?.let { if (!it.isRecycled) it.recycle() }
                 runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    progress.visibility = View.GONE
-                    Toast.makeText(this, "تعذّر عرض ملف PDF.", Toast.LENGTH_SHORT).show()
+                    clearPending(index)
+                    if (!errorShown) {
+                        errorShown = true
+                        progress.visibility = View.GONE
+                        Toast.makeText(this, "تعذّر عرض بعض صفحات PDF.", Toast.LENGTH_SHORT).show()
+                    }
                 }
-            } finally {
-                runCatching { renderer?.close() }
-                runCatching { descriptor?.close() }
             }
-        }.also { it.start() }
+        }
+    }
+
+    private fun isWanted(index: Int): Boolean = index in wantedStart..wantedEnd
+
+    private fun clearPending(index: Int) {
+        if (index !in pagePending.indices) return
+        pagePending[index] = false
+        if (!closed && isWanted(index) && !pageLoaded[index]) updateVisiblePages()
+    }
+
+    private fun recyclePage(index: Int) {
+        if (index !in pageLoaded.indices || !pageLoaded[index]) return
+        pageLoaded[index] = false
+        pagePending[index] = false
+        pageViews[index].setImageDrawable(null)
+        pageBitmaps[index]?.let { if (!it.isRecycled) it.recycle() }
+        pageBitmaps[index] = null
+    }
+
+    private fun closeRenderer() {
+        runCatching { pdfRenderer?.close() }
+        pdfRenderer = null
+        runCatching { pdfDescriptor?.close() }
+        pdfDescriptor = null
+    }
+
+    private fun showError() {
+        progress.visibility = View.GONE
+        if (!errorShown) {
+            errorShown = true
+            Toast.makeText(this, "تعذّر عرض ملف PDF.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun toolButton(label: String, onClick: () -> Unit): Button =
@@ -234,11 +426,14 @@ class PdfPreviewActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        worker?.interrupt()
+        closed = true
+        runCatching { io.execute { closeRenderer() } }
+        runCatching { io.shutdown() }
         super.onDestroy()
     }
 
     companion object {
         const val EXTRA_PATH = "path"
+        private const val MAX_PAGE_HEIGHT_PX = 6000
     }
 }
