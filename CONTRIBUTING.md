@@ -68,6 +68,22 @@ http://localhost:1420/?mock=1&screen=timetable&theme=dark
 | `ui` | واجهة Svelte 5 + TypeScript |
 | `tests/fixtures` | صفحات HTML مجهّلة للاختبارات (لا تُستخدم اختبارات حية ضد المنظومة) |
 
+### اختبار حي اختياري ضد بوابة الكلية
+
+الاختبارات الافتراضية تستخدم wiremock وبيانات مجهّلة فقط. يوجد اختبار حي مُعلَّم `#[ignore]` في
+`crates/cit-core/tests/live_portal.rs` للتحقق من تسجيل الدخول والمزامنة والدخول المحفوظ ضد البوابة
+الحقيقية دون كتابة الأسرار على القرص:
+
+```powershell
+$env:CIT_PORTAL_STUDENT_ID = "<رقم القيد>"
+$env:CIT_PORTAL_PASSWORD = "<كلمة المرور>"
+cargo test -p cit-core --test live_portal -- --ignored --nocapture
+Remove-Item Env:CIT_PORTAL_STUDENT_ID, Env:CIT_PORTAL_PASSWORD
+```
+
+لا تشغّله في CI ولا ترفع أي بيانات ناتجة عنه. المتغيرات البديلة `CIT_STUDENT_ID` و`CIT_PASSWORD`
+مدعومة أيضاً، ويمكن تجاوز العنوان عبر `CIT_PORTAL_BASE_URL`.
+
 ## إرشادات الكود
 
 - حافظ على فصل الطبقات: منطق المنظومة في `cit-core`، منطق المساعد في `cit-ai`، والغلاف في
