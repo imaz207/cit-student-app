@@ -193,13 +193,12 @@
         <EmptyState compact icon="map" title="لا توجد مقررات في الخطة" message="لم تُدرج أي مقررات ضمن الخطة الدراسية." />
       {:else}
         <div class="plan-tools">
-          <div class="plan-filters" role="tablist" aria-label="تصفية مقررات الخطة">
+          <div class="plan-filters" role="group" aria-label="تصفية مقررات الخطة">
             {#each filterTabs as t (t.key)}
               <button
                 type="button"
                 class={{ 'filter-btn': true, active: filter === t.key }}
-                role="tab"
-                aria-selected={filter === t.key}
+                aria-pressed={filter === t.key}
                 onclick={() => (filter = t.key)}
               >
                 {t.label}

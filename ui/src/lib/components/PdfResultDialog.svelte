@@ -1,13 +1,10 @@
 <script lang="ts">
   import { app } from '../stores/app.svelte';
+  import { modalAttachment } from '../a11y/overlay';
   import Icon from './Icon.svelte';
 
   function close(): void {
     app.pdfResult = null;
-  }
-
-  function onKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Escape' && app.pdfResult) close();
   }
 
   async function share(): Promise<void> {
@@ -15,11 +12,9 @@
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-
 {#if app.pdfResult}
   {@const res = app.pdfResult}
-  <div class="pdf-overlay" role="presentation">
+  <div class="pdf-overlay" role="presentation" {@attach modalAttachment({ onClose: close })}>
     <button type="button" class="pdf-backdrop" onclick={close} aria-label="إغلاق النافذة" tabindex="-1"></button>
     <div
       class="pdf-dialog"

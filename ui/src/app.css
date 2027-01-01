@@ -94,7 +94,7 @@
   --bg-hover: #efe9e0;
   --text: #1f2328;
   --text-muted: #5c6672;
-  --text-faint: #8a929c;
+  --text-faint: #5b6470;
   --border: #e8e1d7;
   --border-strong: #d6cdc0;
   --accent: #d9520a;
@@ -173,7 +173,7 @@
   --bg-hover: #262b33;
   --text: #e9ebee;
   --text-muted: #a2aab5;
-  --text-faint: #757e8a;
+  --text-faint: #8b94a1;
   --border: #2a2f37;
   --border-strong: #3a414c;
   --accent: #fb923c;
@@ -292,7 +292,7 @@ button {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-strong);
 }
 
 img {

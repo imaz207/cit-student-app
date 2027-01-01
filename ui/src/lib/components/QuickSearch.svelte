@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { app, SCREEN_TITLES, type Screen } from '../stores/app.svelte';
   import { buildSearchResults, kindLabel, type SearchContext, type SearchResult } from '../search';
+  import { modalAttachment } from '../a11y/overlay';
   import Icon from './Icon.svelte';
 
   let query = $state('');
@@ -106,15 +107,12 @@
       e.preventDefault();
       const r = results[active];
       if (r) run(r);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
     }
   }
 </script>
 
 {#if app.quickSearchOpen}
-  <div class="qs-overlay" role="presentation">
+  <div class="qs-overlay" role="presentation" {@attach modalAttachment({ onClose: close })}>
     <button type="button" class="qs-backdrop" onclick={close} aria-label="إغلاق البحث السريع" tabindex="-1"></button>
     <div class="qs-panel" role="dialog" aria-modal="true" aria-label="البحث السريع">
       <div class="qs-input-row">
@@ -129,6 +127,12 @@
           autocomplete="off"
           spellcheck="false"
           aria-label="البحث السريع"
+          role="combobox"
+          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-controls="qs-listbox"
+          aria-activedescendant={results.length > 0 ? `qs-opt-${active}` : undefined}
+          data-autofocus
         />
         <kbd class="qs-kbd">Esc</kbd>
       </div>
@@ -140,13 +144,15 @@
           <span class="tiny faint">جرّب اسم مقرر، رمزه، أو عنوان إعلان.</span>
         </div>
       {:else}
-        <div class="qs-list" bind:this={listEl} role="listbox" aria-label="نتائج البحث">
+        <div class="qs-list" bind:this={listEl} id="qs-listbox" role="listbox" aria-label="نتائج البحث">
           {#each results as r, i (r.id)}
             <button
               type="button"
+              id={`qs-opt-${i}`}
               class={{ 'qs-item': true, active: i === active }}
               role="option"
               aria-selected={i === active}
+              tabindex="-1"
               data-idx={i}
               onmouseenter={() => (active = i)}
               onclick={() => run(r)}
@@ -215,6 +221,9 @@
     padding: 0 16px;
     border-bottom: 1px solid var(--border);
     flex: none;
+  }
+  .qs-input-row:focus-within {
+    box-shadow: inset 0 -2px 0 var(--accent);
   }
   .qs-search-ic {
     display: inline-flex;

@@ -161,13 +161,12 @@
       {/if}
 
       <div class="exam-tools">
-        <div class="exam-filters" role="tablist" aria-label="تصفية الامتحانات">
+        <div class="exam-filters" role="group" aria-label="تصفية الامتحانات">
           {#each filterTabs as t (t.key)}
             <button
               type="button"
               class={{ 'filter-btn': true, active: filter === t.key }}
-              role="tab"
-              aria-selected={filter === t.key}
+              aria-pressed={filter === t.key}
               onclick={() => (filter = t.key)}
             >
               {t.label}

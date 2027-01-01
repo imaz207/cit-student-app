@@ -74,6 +74,8 @@ export class AiSettingsDraft {
   modelQuery = $state('');
   manualModel = $state(false);
   modelSearchInput = $state<HTMLInputElement | null>(null);
+  modelTrigger = $state<HTMLButtonElement | null>(null);
+  activeModelIndex = $state(0);
 
   #keyCheckProvider = '';
 
@@ -100,6 +102,11 @@ export class AiSettingsDraft {
       (id) => normalizeAr(id).includes(q) || normalizeAr(modelDisplayName(id)).includes(q),
     );
   });
+  activeModelId = $derived(
+    this.filteredModels[this.activeModelIndex]
+      ? `model-opt-${this.activeModelIndex}`
+      : undefined,
+  );
 
   syncFromSaved = (): void => {
     this.draft = cloneSettings(assistant.settings);
@@ -190,14 +197,43 @@ export class AiSettingsDraft {
 
   chooseModel = (id: string): void => {
     this.draft.model = id;
+    this.manualModel = false;
+    this.closeModelPicker();
+  };
+
+  closeModelPicker = (focusTrigger = true): void => {
     this.modelPickerOpen = false;
     this.modelQuery = '';
-    this.manualModel = false;
+    if (focusTrigger) queueMicrotask(() => this.modelTrigger?.focus());
   };
 
   toggleModelPicker = (): void => {
     this.modelPickerOpen = !this.modelPickerOpen;
-    if (this.modelPickerOpen) this.modelQuery = '';
+    if (this.modelPickerOpen) {
+      this.modelQuery = '';
+      const selected = this.draft.models.indexOf(this.draft.model);
+      this.activeModelIndex = selected >= 0 ? selected : 0;
+    }
+  };
+
+  onModelSearchKeydown = (e: KeyboardEvent): void => {
+    const items = this.filteredModels;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (items.length > 0) this.activeModelIndex = (this.activeModelIndex + 1) % items.length;
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (items.length > 0) {
+        this.activeModelIndex = (this.activeModelIndex - 1 + items.length) % items.length;
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const id = items[this.activeModelIndex];
+      if (id) this.chooseModel(id);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      this.closeModelPicker();
+    }
   };
 
   onWindowClick = (e: MouseEvent): void => {
@@ -208,7 +244,7 @@ export class AiSettingsDraft {
 
   onWindowKeydown = (e: KeyboardEvent): void => {
     if (e.defaultPrevented) return;
-    if (e.key === 'Escape' && this.modelPickerOpen) this.modelPickerOpen = false;
+    if (e.key === 'Escape' && this.modelPickerOpen) this.closeModelPicker();
   };
 
   discardChanges = (): void => {

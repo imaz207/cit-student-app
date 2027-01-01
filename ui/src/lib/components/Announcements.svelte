@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from '../stores/app.svelte';
+  import { modalAttachment } from '../a11y/overlay';
   import { fmtText, formatAnnouncementDate, formatDateTime, normalizeAr, splitLines } from '../format';
   import type { Announcement } from '../types';
   import EmptyState from './EmptyState.svelte';
@@ -53,19 +54,6 @@
     if (match) detail = match;
   });
 
-  // Render the detail overlay under <body> so it is positioned against the
-  // real viewport instead of the animated/scrollable screen container (which
-  // otherwise breaks position: fixed and hides the dialog off-screen).
-  let overlayEl = $state<HTMLDivElement | null>(null);
-  $effect(() => {
-    const el = overlayEl;
-    if (!el) return;
-    document.body.appendChild(el);
-    return () => {
-      el.remove();
-    };
-  });
-
   function openDetail(a: Announcement): void {
     detail = a;
   }
@@ -73,16 +61,7 @@
   function closeDetail(): void {
     detail = null;
   }
-
-  function onKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Escape' && detail) {
-      e.preventDefault();
-      closeDetail();
-    }
-  }
 </script>
-
-<svelte:window onkeydown={onKeydown} />
 
 <div class="page ann-page">
   <section class="ann-head">
@@ -229,7 +208,7 @@
 </div>
 
 {#if detail}
-  <div class="ann-overlay" role="presentation" bind:this={overlayEl}>
+  <div class="ann-overlay" role="presentation" {@attach modalAttachment({ onClose: closeDetail })}>
     <button type="button" class="ann-backdrop" onclick={closeDetail} aria-label="إغلاق التفاصيل" tabindex="-1"></button>
     <div class="ann-dialog" role="dialog" aria-modal="true" aria-labelledby="ann-dialog-title">
       <div class="ann-dialog-head">

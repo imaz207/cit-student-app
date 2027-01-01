@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, SCREEN_TITLES, type Screen } from '../stores/app.svelte';
+  import { modalAttachment } from '../a11y/overlay';
   import Icon from './Icon.svelte';
 
   const items: { screen: Screen; icon: string }[] = [
@@ -22,18 +23,10 @@
     app.go(screen);
   }
 
-  function onKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Escape' && app.mobileMoreOpen) {
-      e.preventDefault();
-      close();
-    }
-  }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-
 {#if app.mobileMoreOpen && app.isMobile}
-  <div class="more-overlay" role="presentation">
+  <div class="more-overlay" role="presentation" {@attach modalAttachment({ onClose: close })}>
     <button type="button" class="more-backdrop" onclick={close} aria-label="إغلاق القائمة" tabindex="-1"></button>
     <div class="more-sheet" role="dialog" aria-modal="true" aria-label="المزيد">
       <span class="more-handle" aria-hidden="true"></span>

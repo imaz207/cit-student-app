@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import type { Conversation } from '../types';
   import { formatRelativeShort } from '../format';
   import Icon from './Icon.svelte';
@@ -24,9 +25,17 @@
     onCancel: () => void;
     onDelete: (conversation: Conversation) => void;
   } = $props();
+
+  let root = $state<HTMLDivElement | null>(null);
+
+  onMount(() => {
+    queueMicrotask(() => {
+      root?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
+    });
+  });
 </script>
 
-<div class="history-pop" role="dialog" aria-label="المحادثات">
+<div class="history-pop" id="assistant-history-pop" role="dialog" aria-label="المحادثات" bind:this={root}>
   <div class="history-head">
     <span class="history-title"><Icon name="history" size={15} /> المحادثات</span>
     <button type="button" class="btn btn-soft btn-sm" onclick={onNew} disabled={streaming}>

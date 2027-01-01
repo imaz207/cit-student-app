@@ -4,6 +4,7 @@
   import { app } from '../stores/app.svelte';
   import { assistant } from '../stores/assistant.svelte';
   import { privacyHint } from '../assistantPrivacy';
+  import { modalAttachment } from '../a11y/overlay';
   import { formatRelativeShort, modelDisplayName, TOOL_LABELS } from '../format';
   import { renderMarkdown } from '../markdown';
   import type { Conversation } from '../types';
@@ -160,6 +161,7 @@
     if (id === assistant.currentId) {
       showHistory = false;
       showMobileDrawer = false;
+      if (compact) queueMicrotask(() => historyBtn?.focus());
       return;
     }
     editingId = null;
@@ -167,8 +169,11 @@
     actionError = null;
     showHistory = false;
     showMobileDrawer = false;
+    if (compact) queueMicrotask(() => historyBtn?.focus());
     void assistant.openConversation(id);
   }
+
+  let historyBtn = $state<HTMLButtonElement | null>(null);
 
   function toggleHistory(): void {
     showHistory = !showHistory;
@@ -184,9 +189,10 @@
   }
 
   function onWindowKeydown(e: KeyboardEvent): void {
-    if (e.key !== 'Escape') return;
+    if (e.defaultPrevented || e.key !== 'Escape') return;
     if (showHistory) {
       showHistory = false;
+      queueMicrotask(() => historyBtn?.focus());
     } else if (showMobileDrawer) {
       showMobileDrawer = false;
     } else if (compact && app.chatOpen) {
@@ -262,7 +268,18 @@
     ></button>
   {/if}
   {#if !compact}
-  <aside class={{ 'conv-panel': true, 'mobile-open': showMobileDrawer }} aria-label="المحادثات">
+  <aside
+    class={{ 'conv-panel': true, 'mobile-open': showMobileDrawer }}
+    aria-label="المحادثات"
+    role={app.isMobile ? 'dialog' : undefined}
+    aria-modal={app.isMobile && showMobileDrawer ? 'true' : undefined}
+    {@attach modalAttachment({
+      onClose: () => (showMobileDrawer = false),
+      active: app.isMobile && showMobileDrawer,
+      portal: false,
+      inert: false,
+    })}
+  >
     <div class="cp-head">
       <div class="cp-title"><Icon name="folder" size={16} /> المحادثات</div>
       <button
@@ -366,6 +383,8 @@
             title="المحادثات"
             aria-label="المحادثات"
             aria-expanded={showHistory}
+            aria-controls="assistant-history-pop"
+            bind:this={historyBtn}
           >
             <Icon name="history" size={18} />
           </button>

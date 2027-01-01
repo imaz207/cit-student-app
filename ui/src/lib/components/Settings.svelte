@@ -113,6 +113,12 @@
     }
   });
 
+  $effect(() => {
+    if (ai.activeModelIndex >= ai.filteredModels.length) {
+      ai.activeModelIndex = Math.max(0, ai.filteredModels.length - 1);
+    }
+  });
+
   // ------------------------------------------------------------ account UI
 
   async function doLogout(): Promise<void> {
@@ -1229,6 +1235,8 @@
                 onclick={ai.toggleModelPicker}
                 aria-haspopup="listbox"
                 aria-expanded={ai.modelPickerOpen}
+                aria-controls="model-listbox"
+                bind:this={ai.modelTrigger}
                 disabled={!ai.hasProvider}
               >
                 {#if ai.draft.model}
@@ -1248,7 +1256,7 @@
               </button>
 
               {#if ai.modelPickerOpen}
-                <div class="model-panel" role="listbox" aria-label="قائمة الموديلات">
+                <div class="model-panel" id="model-listbox" role="listbox" aria-label="قائمة الموديلات">
                   <div class="model-search">
                     <span class="search-ic"><Icon name="search" size={15} /></span>
                     <input
@@ -1258,23 +1266,34 @@
                       bind:value={ai.modelQuery}
                       bind:this={ai.modelSearchInput}
                       aria-label="بحث في الموديلات"
+                      role="combobox"
+                      aria-expanded="true"
+                      aria-autocomplete="list"
+                      aria-controls="model-listbox"
+                      aria-activedescendant={ai.activeModelId}
+                      oninput={() => (ai.activeModelIndex = 0)}
+                      onkeydown={ai.onModelSearchKeydown}
                     />
                   </div>
                   <div class="model-list">
-                    {#each ai.filteredModels as id (id)}
-                      {let active = $derived(id === ai.draft.model)}
+                    {#each ai.filteredModels as id, i (id)}
+                      {let selected = $derived(id === ai.draft.model)}
+                      {let active = $derived(i === ai.activeModelIndex)}
                       <button
                         type="button"
-                        class={{ 'model-opt': true, active }}
+                        id={`model-opt-${i}`}
+                        class={{ 'model-opt': true, active: selected || active }}
                         role="option"
-                        aria-selected={active}
+                        aria-selected={selected}
+                        tabindex="-1"
+                        onmouseenter={() => (ai.activeModelIndex = i)}
                         onclick={() => ai.chooseModel(id)}
                       >
                         <span class="model-opt-main">
                           <span class="model-opt-name">{modelDisplayName(id)}</span>
                           <span class="model-opt-id ltr">{id}</span>
                         </span>
-                        {#if active}
+                        {#if selected}
                           <span class="model-opt-check"><Icon name="check" size={15} /></span>
                         {/if}
                       </button>

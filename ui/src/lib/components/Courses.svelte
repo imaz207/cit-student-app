@@ -24,6 +24,21 @@
   type Tab = 'lectures' | 'attendance' | 'grades';
   type Tone = 'danger' | 'warn' | 'ok' | 'none';
 
+  const tabOrder: Tab[] = ['lectures', 'attendance', 'grades'];
+
+  function onTabKeydown(e: KeyboardEvent, current: Tab): void {
+    const index = tabOrder.indexOf(current);
+    let next: Tab | null = null;
+    if (e.key === 'ArrowLeft') next = tabOrder[(index + 1) % tabOrder.length];
+    else if (e.key === 'ArrowRight') next = tabOrder[(index - 1 + tabOrder.length) % tabOrder.length];
+    else if (e.key === 'Home') next = tabOrder[0];
+    else if (e.key === 'End') next = tabOrder[tabOrder.length - 1];
+    if (!next) return;
+    e.preventDefault();
+    tab = next;
+    queueMicrotask(() => document.getElementById(`course-tab-${next}`)?.focus());
+  }
+
   const data = $derived(app.cached?.courses ?? null);
   const courses = $derived(data?.courses ?? []);
   const report = $derived(app.absence);
@@ -281,36 +296,54 @@
           <div class="tabs" role="tablist" aria-label="تفاصيل المقرر">
             <button
               type="button"
+              id="course-tab-lectures"
               class={{ tab: true, active: tab === 'lectures' }}
               role="tab"
               aria-selected={tab === 'lectures'}
+              aria-controls="course-tabpanel"
+              tabindex={tab === 'lectures' ? 0 : -1}
               onclick={() => (tab = 'lectures')}
+              onkeydown={(e) => onTabKeydown(e, 'lectures')}
             >
               <Icon name="clock" size={16} /> المحاضرات
               <span class="tab-count">{selected.lectures.length}</span>
             </button>
             <button
               type="button"
+              id="course-tab-attendance"
               class={{ tab: true, active: tab === 'attendance' }}
               role="tab"
               aria-selected={tab === 'attendance'}
+              aria-controls="course-tabpanel"
+              tabindex={tab === 'attendance' ? 0 : -1}
               onclick={() => (tab = 'attendance')}
+              onkeydown={(e) => onTabKeydown(e, 'attendance')}
             >
               <Icon name="percent" size={16} /> الحضور والغياب
               <span class="tab-count">{selected.attendanceStats.length}</span>
             </button>
             <button
               type="button"
+              id="course-tab-grades"
               class={{ tab: true, active: tab === 'grades' }}
               role="tab"
               aria-selected={tab === 'grades'}
+              aria-controls="course-tabpanel"
+              tabindex={tab === 'grades' ? 0 : -1}
               onclick={() => (tab = 'grades')}
+              onkeydown={(e) => onTabKeydown(e, 'grades')}
             >
               <Icon name="chart" size={16} /> أعمال الفصل
               <span class="tab-count">{selected.coursework.length}</span>
             </button>
           </div>
 
+          <div
+            class="tab-panel"
+            id="course-tabpanel"
+            role="tabpanel"
+            aria-labelledby={`course-tab-${tab}`}
+          >
           {#if tab === 'lectures'}
             {#if selected.lectures.length === 0}
               <div class="card">
@@ -501,6 +534,7 @@
               </div>
             {/if}
           {/if}
+          </div>
         {/if}
       </section>
     </div>
@@ -639,6 +673,12 @@
   }
 
   .detail {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+  }
+  .tab-panel {
     display: flex;
     flex-direction: column;
     gap: 14px;

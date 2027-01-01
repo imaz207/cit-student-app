@@ -1,16 +1,10 @@
 <script lang="ts">
   import { app } from '../stores/app.svelte';
+  import { modalAttachment } from '../a11y/overlay';
   import Icon from './Icon.svelte';
 
   function close(): void {
     app.calendarResult = null;
-  }
-
-  function onKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Escape' && app.calendarResult) {
-      e.preventDefault();
-      close();
-    }
   }
 
   const res = $derived(app.calendarResult);
@@ -22,10 +16,8 @@
   });
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-
 {#if res}
-  <div class="cal-overlay" role="presentation">
+  <div class="cal-overlay" role="presentation" {@attach modalAttachment({ onClose: close })}>
     <button type="button" class="cal-backdrop" onclick={close} aria-label="إغلاق النافذة" tabindex="-1"></button>
     <div class="cal-dialog" role="dialog" aria-modal="true" aria-labelledby="cal-dialog-title">
       <div class="cal-icon"><Icon name="calendar" size={26} /></div>
