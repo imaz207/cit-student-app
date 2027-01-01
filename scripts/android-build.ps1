@@ -200,7 +200,7 @@ $filePaths = Join-Path $androidDir 'app\src\main\res\xml\file_paths.xml'
 if (Test-Path -LiteralPath $filePaths) {
     $fp = [IO.File]::ReadAllText($filePaths)
     if ($fp -notmatch 'cit_exports') {
-        $fp = $fp -replace '</paths>', '  <files-path name="cit_exports" path="cit-exports/" />' + "`n</paths>"
+        $fp = $fp -replace '</paths>', ('  <files-path name="cit_exports" path="cit-exports/" />' + "`n</paths>")
         Write-Utf8 $filePaths $fp
     }
 }
