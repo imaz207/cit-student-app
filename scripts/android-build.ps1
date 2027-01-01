@@ -579,6 +579,29 @@ if (-not $DebugBuild) {
     }
 }
 
+$expectedCertSha256 = $null
+if (-not $DebugBuild) {
+    $keytool = Join-Path $jdk 'bin\keytool.exe'
+    if (-not (Test-Path -LiteralPath $keytool)) {
+        Stop-Build "keytool.exe not found under JDK: $jdk"
+    }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $ktOut = (& $keytool '-J-Duser.language=en' '-J-Duser.country=US' -list -v `
+            -keystore $env:CIT_ANDROID_KEYSTORE `
+            -alias $env:CIT_ANDROID_KEY_ALIAS `
+            -storepass:env CIT_ANDROID_KS_PASS 2>&1 | Out-String)
+        $ktCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($ktCode -ne 0) { Stop-Build 'Could not read the signing certificate from the keystore.' }
+    $m = [regex]::Match($ktOut, 'SHA256:\s*([0-9A-Fa-f:]+)')
+    if ($m.Success) { $expectedCertSha256 = ($m.Groups[1].Value -replace ':','').ToLowerInvariant() }
+    if (-not $expectedCertSha256) { Stop-Build 'Could not determine the expected signing certificate SHA-256.' }
+}
+
 try {
     $targets = @('aarch64', 'armv7', 'x86_64')
     if ($DebugBuild) { $targets = @('x86_64') }
@@ -669,9 +692,27 @@ try {
     }
     if (-not $DebugBuild -and $buildTools) {
         $apksigner = Join-Path $buildTools.FullName 'apksigner.bat'
-        if (Test-Path -LiteralPath $apksigner) {
-            Invoke-Checked { & $apksigner verify --print-certs $verifyApk | Out-Host } 'apksigner verify'
+        if (-not (Test-Path -LiteralPath $apksigner)) { Stop-Build "apksigner not found: $apksigner" }
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $apksignerOut = (& $apksigner verify --verbose --print-certs $verifyApk 2>&1 | Out-String)
+            $apksignerCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previous
         }
+        Write-Host $apksignerOut
+        if ($apksignerCode -ne 0) { Stop-Build 'apksigner verify failed.' }
+        if ($apksignerOut -notmatch 'Verified using v2 scheme \(APK Signature Scheme v2\): true') {
+            Stop-Build 'APK is not verified with the v2 signature scheme.'
+        }
+        $signerMatch = [regex]::Match($apksignerOut, 'certificate SHA-256 digest:\s*([0-9a-fA-F]+)')
+        if (-not $signerMatch.Success) { Stop-Build 'Could not read the APK signing certificate SHA-256 digest.' }
+        $actualSha256 = $signerMatch.Groups[1].Value.ToLowerInvariant()
+        if ($actualSha256 -ne $expectedCertSha256) {
+            Stop-Build "APK signing certificate mismatch (expected $expectedCertSha256, got $actualSha256)."
+        }
+        Write-Host "  signing certificate SHA-256 verified: $actualSha256"
     }
 } finally {
     Remove-Item -LiteralPath $verifyApk -Force -ErrorAction SilentlyContinue
