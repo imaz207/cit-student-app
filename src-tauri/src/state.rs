@@ -76,4 +76,23 @@ impl AppState {
     pub fn set_locked(&self, locked: bool) {
         self.locked.store(locked, Ordering::SeqCst);
     }
+
+    /// Cancel the active assistant turn, if any. Does not require the app to
+    /// be unlocked so it can be used by lock/logout/account-deletion paths.
+    pub fn cancel_active_turn(&self) {
+        if let Some(turn) = self
+            .active_turn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            turn.cancel.cancel();
+        }
+    }
+
+    /// Engage the PIN lock and stop any assistant generation immediately.
+    pub fn engage_lock(&self) {
+        self.cancel_active_turn();
+        self.set_locked(true);
+    }
 }

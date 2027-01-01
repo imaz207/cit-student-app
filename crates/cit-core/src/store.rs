@@ -832,6 +832,40 @@ impl Store {
         })
     }
 
+    /// Create a conversation only while the owning account still exists.
+    /// This keeps an in-flight assistant turn from resurrecting chat rows after
+    /// the account was forgotten.
+    pub fn create_conversation_for_existing_account(
+        &self,
+        account_id: &str,
+        title: &str,
+    ) -> Result<Option<Conversation>, CoreError> {
+        let now = crate::now_unix();
+        let id = uuid::Uuid::new_v4().to_string();
+        let title = title.trim();
+        let title = if title.is_empty() {
+            "محادثة جديدة"
+        } else {
+            title
+        };
+        let inserted = self.db().execute(
+            "INSERT INTO chat_conversations(id, account_id, title, created_at, updated_at) \
+             SELECT ?1, ?2, ?3, ?4, ?4 \
+             WHERE EXISTS (SELECT 1 FROM accounts WHERE account_id = ?2)",
+            params![id, account_id, title, now],
+        )?;
+        if inserted == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Conversation {
+            id,
+            account_id: account_id.to_string(),
+            title: title.to_string(),
+            created_at: now,
+            updated_at: now,
+        }))
+    }
+
     pub fn list_conversations(&self, account_id: &str) -> Result<Vec<Conversation>, CoreError> {
         let db = self.db();
         let mut stmt = db.prepare(

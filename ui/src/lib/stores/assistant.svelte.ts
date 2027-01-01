@@ -167,6 +167,10 @@ class AssistantStore {
 
   #seq = 0;
   #liveSeq = 0;
+  #generation = 0;
+  #initSeq = 0;
+  #convSeq = 0;
+  #openSeq = 0;
 
   get configured(): boolean {
     return (
@@ -183,17 +187,25 @@ class AssistantStore {
   }
 
   async init(): Promise<void> {
+    const gen = this.#generation;
+    const initSeq = ++this.#initSeq;
     this.loaded = false;
     try {
       await this.refreshState();
+      if (gen !== this.#generation || initSeq !== this.#initSeq) return;
       await this.refreshConversations();
     } catch (e) {
-      console.error('assistant init failed', e);
+      if (gen === this.#generation) console.error('assistant init failed', e);
     }
+    if (gen !== this.#generation || initSeq !== this.#initSeq) return;
     this.loaded = true;
   }
 
   reset(): void {
+    this.#generation++;
+    this.#initSeq++;
+    this.#convSeq++;
+    this.#openSeq++;
     this.settings = defaultAiSettings();
     this.hasApiKey = false;
     this.presets = [];
@@ -210,7 +222,9 @@ class AssistantStore {
   }
 
   async refreshState(): Promise<void> {
+    const gen = this.#generation;
     const info = await api.assistantState();
+    if (gen !== this.#generation) return;
     this.settings = info.settings;
     this.hasApiKey = info.hasApiKey;
     this.presets = info.presets;
@@ -220,39 +234,51 @@ class AssistantStore {
   }
 
   async refreshConversations(): Promise<void> {
+    const gen = this.#generation;
+    const seq = ++this.#convSeq;
     try {
-      this.conversations = await api.assistantListConversations();
+      const list = await api.assistantListConversations();
+      if (gen !== this.#generation || seq !== this.#convSeq) return;
+      this.conversations = list;
     } catch (e) {
-      console.error('list conversations failed', e);
+      if (gen === this.#generation && seq === this.#convSeq) {
+        console.error('list conversations failed', e);
+      }
     }
   }
 
   async openConversation(id: string): Promise<void> {
-    if (this.streaming || this.loadingMessages) return;
+    if (this.streaming) return;
+    const gen = this.#generation;
+    const seq = ++this.#openSeq;
     this.currentId = id;
     this.loadingMessages = true;
     try {
       const rows = await api.assistantMessages(id);
+      if (gen !== this.#generation || seq !== this.#openSeq || this.currentId !== id) return;
       this.timeline = messagesToTimeline(rows);
     } catch (e) {
+      if (gen !== this.#generation || seq !== this.#openSeq || this.currentId !== id) return;
       const err = toApiError(e);
       this.timeline = [
         { kind: 'error', id: `err-${Date.now()}`, code: err.code, message: err.message },
       ];
     } finally {
-      this.loadingMessages = false;
+      if (seq === this.#openSeq) this.loadingMessages = false;
     }
   }
 
   newConversation(): void {
     if (this.streaming) return;
+    this.#openSeq++;
+    this.loadingMessages = false;
     this.currentId = null;
     this.timeline = [];
   }
 
   async send(text: string, screenContext?: string): Promise<void> {
     const content = text.trim();
-    if (!content || this.streaming) return;
+    if (!content || this.streaming || this.loadingMessages) return;
 
     const userId = `local-user-${++this.#seq}`;
     this.timeline.push({ kind: 'user', id: userId, content, pending: true });
@@ -303,16 +329,22 @@ class AssistantStore {
   async renameConversation(id: string, title: string): Promise<void> {
     const clean = title.trim();
     if (!clean) return;
+    const gen = this.#generation;
     await api.assistantRenameConversation(id, clean);
+    if (gen !== this.#generation) return;
     const conv = this.conversations.find((c) => c.id === id);
     if (conv) conv.title = clean;
   }
 
   async deleteConversation(id: string): Promise<void> {
     if (this.streaming && this.currentId === id) return;
+    const gen = this.#generation;
     await api.assistantDeleteConversation(id);
+    if (gen !== this.#generation) return;
     this.conversations = this.conversations.filter((c) => c.id !== id);
     if (this.currentId === id) {
+      this.#openSeq++;
+      this.loadingMessages = false;
       this.currentId = null;
       this.timeline = [];
     }

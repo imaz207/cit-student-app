@@ -126,7 +126,8 @@
 
   async function send(raw?: string): Promise<void> {
     const content = (raw ?? input).trim();
-    if (!content || assistant.streaming || !assistant.configured) return;
+    if (!content || assistant.streaming || assistant.loadingMessages || !assistant.configured)
+      return;
     if (raw === undefined) {
       input = '';
       void tick().then(resizeInput);

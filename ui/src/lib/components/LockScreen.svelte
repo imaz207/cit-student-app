@@ -10,6 +10,7 @@
   let retryAfter = $state(0);
   let inputEl = $state<HTMLInputElement | null>(null);
   let cooldownTimer: ReturnType<typeof setInterval> | null = null;
+  let shakeTimer: number | null = null;
 
   const MAX = 8;
 
@@ -33,6 +34,7 @@
 
   onDestroy(() => {
     if (cooldownTimer) clearInterval(cooldownTimer);
+    if (shakeTimer !== null) window.clearTimeout(shakeTimer);
   });
 
   function press(digit: string): void {
@@ -68,7 +70,11 @@
     if (!result.ok) {
       pin = '';
       shake = true;
-      window.setTimeout(() => (shake = false), 420);
+      if (shakeTimer !== null) window.clearTimeout(shakeTimer);
+      shakeTimer = window.setTimeout(() => {
+        shake = false;
+        shakeTimer = null;
+      }, 420);
       if (result.throttled && result.retryAfterSecs) {
         error = null;
         startCooldown(result.retryAfterSecs);

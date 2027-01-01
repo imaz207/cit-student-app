@@ -3,6 +3,16 @@ import { api } from '../api';
 import type { ChatMessage, TurnEvent } from '../types';
 import { assistant, defaultAiSettings, messagesToTimeline } from './assistant.svelte';
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 function row(overrides: Partial<ChatMessage>): ChatMessage {
   return {
     id: 'm1',
@@ -114,5 +124,61 @@ describe('assistant streaming reducer', () => {
 
     expect(assistant.streaming).toBe(false);
     expect(assistant.timeline.some((item) => item.kind === 'error')).toBe(true);
+  });
+});
+
+describe('assistant async reset and selection races', () => {
+  it('does not repopulate state when refresh finishes after reset', async () => {
+    const state = deferred<Awaited<ReturnType<typeof api.assistantState>>>();
+    vi.spyOn(api, 'assistantState').mockReturnValue(state.promise);
+    const pending = assistant.refreshState();
+    assistant.reset();
+    state.resolve({
+      settings: { ...defaultAiSettings(), providerId: 'late-provider' },
+      hasApiKey: true,
+      presets: [],
+    });
+    await pending;
+
+    expect(assistant.settingsLoaded).toBe(false);
+    expect(assistant.settings.providerId).toBe('');
+    expect(assistant.hasApiKey).toBe(false);
+  });
+
+  it('keeps the latest conversation when older message loads resolve later', async () => {
+    const first = deferred<ChatMessage[]>();
+    const second = deferred<ChatMessage[]>();
+    vi.spyOn(api, 'assistantMessages').mockImplementation((id) =>
+      id === 'c1' ? first.promise : second.promise,
+    );
+
+    const p1 = assistant.openConversation('c1');
+    const p2 = assistant.openConversation('c2');
+    expect(assistant.currentId).toBe('c2');
+    expect(assistant.loadingMessages).toBe(true);
+
+    second.resolve([row({ id: 'b1', conversationId: 'c2', role: 'assistant', content: 'الثاني' })]);
+    await p2;
+    expect(assistant.loadingMessages).toBe(false);
+    expect(assistant.timeline[0]).toMatchObject({ content: 'الثاني' });
+
+    first.resolve([row({ id: 'a1', conversationId: 'c1', role: 'assistant', content: 'الأول' })]);
+    await p1;
+    expect(assistant.currentId).toBe('c2');
+    expect(assistant.timeline).toHaveLength(1);
+    expect(assistant.timeline[0]).toMatchObject({ content: 'الثاني' });
+  });
+
+  it('drops an opened conversation that resolves after reset', async () => {
+    const messages = deferred<ChatMessage[]>();
+    vi.spyOn(api, 'assistantMessages').mockReturnValue(messages.promise);
+    const pending = assistant.openConversation('c1');
+    assistant.reset();
+    messages.resolve([row({ id: 'm1', conversationId: 'c1', content: 'بيانات' })]);
+    await pending;
+
+    expect(assistant.currentId).toBeNull();
+    expect(assistant.timeline).toEqual([]);
+    expect(assistant.loadingMessages).toBe(false);
   });
 });

@@ -32,6 +32,18 @@ struct Rig {
 async fn make_rig() -> Rig {
     let server = MockServer::start().await;
     let env = test_env();
+    let now = cit_core::now_unix();
+    env.store
+        .upsert_account(&cit_core::store::AccountRecord {
+            account_id: "acc_test".to_string(),
+            student_id: "999999999".to_string(),
+            display_name: "طالب تجريبي".to_string(),
+            department: Some("قسم".to_string()),
+            term: Some("فصل".to_string()),
+            created_at: now,
+            last_used_at: now,
+        })
+        .unwrap();
     let service = AssistantService::new(env.store.clone(), env.secrets.clone());
     let settings = AiSettings {
         provider_id: "test-provider".to_string(),
@@ -813,6 +825,48 @@ async fn cancellation_emits_cancelled_event() {
         }
         other => panic!("expected Cancelled, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn pre_cancelled_turn_does_not_create_conversation() {
+    let rig = make_rig().await;
+    let (tx, mut rx) = unbounded_channel();
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    rig.service
+        .run_turn(RunRequest {
+            account_id: rig.account_id.clone(),
+            conversation_id: None,
+            text: "سؤال".into(),
+            backend: rig.backend.clone(),
+            tx,
+            cancel,
+        })
+        .await;
+    let events: Vec<AiEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert!(matches!(terminal(&events), AiEvent::Cancelled { .. }));
+    assert!(rig
+        .service
+        .list_conversations(&rig.account_id)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn deleted_account_cannot_receive_new_conversation_rows() {
+    let rig = make_rig().await;
+    rig.env.store.remove_account(&rig.account_id).unwrap();
+    let (events, _) = run_turn(&rig, None, "مرحبا").await;
+    assert!(matches!(
+        terminal(&events),
+        AiEvent::Error { code, .. } if code == "invalid_config"
+    ));
+    assert!(rig
+        .service
+        .store()
+        .list_conversations(&rig.account_id)
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]

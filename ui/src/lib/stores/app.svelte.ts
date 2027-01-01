@@ -276,6 +276,13 @@ class AppStore {
 
   #bound = false;
   #toastSeq = 0;
+  #epoch = 0;
+
+  #isCurrentSession(epoch: number, accountId?: string | null): boolean {
+    if (epoch !== this.#epoch || this.locked) return false;
+    if (accountId !== undefined && this.accountId !== accountId) return false;
+    return true;
+  }
 
   get hasAccount(): boolean {
     return this.accountId !== null;
@@ -396,13 +403,16 @@ class AppStore {
 
   /** Load assistant + cached/derived data once a session is available. */
   async #startSession(): Promise<void> {
+    const epoch = this.#epoch;
     if (!this.accountId) {
       void this.loadSavedAccounts();
       return;
     }
     await assistant.init();
+    if (!this.#isCurrentSession(epoch)) return;
     if (isMockMode()) {
       const mock = await mockModule();
+      if (!this.#isCurrentSession(epoch)) return;
       const cfg = mock.mockBootConfig();
       if (cfg.conv) await assistant.openConversation(cfg.conv);
     } else {
@@ -417,13 +427,16 @@ class AppStore {
 
   /** Load the absence threshold and computed reports from the backend. */
   async loadStudy(): Promise<void> {
-    if (!this.accountId || this.locked) return;
+    const epoch = this.#epoch;
+    const accountId = this.accountId;
+    if (!accountId || this.locked) return;
     try {
       const [settings, absence, briefing] = await Promise.all([
         api.studySettingsGet(),
         api.absenceReport(),
         api.todayBriefing(),
       ]);
+      if (!this.#isCurrentSession(epoch, accountId)) return;
       this.study = settings;
       this.absence = absence;
       this.briefing = briefing;
@@ -434,9 +447,13 @@ class AppStore {
 
   /** Refresh only the "today" strip (called periodically by TodayStrip). */
   async refreshBriefing(): Promise<void> {
-    if (!this.accountId || this.locked) return;
+    const epoch = this.#epoch;
+    const accountId = this.accountId;
+    if (!accountId || this.locked) return;
     try {
-      this.briefing = await api.todayBriefing();
+      const briefing = await api.todayBriefing();
+      if (!this.#isCurrentSession(epoch, accountId)) return;
+      this.briefing = briefing;
     } catch {
       /* keep the previous snapshot */
     }
@@ -444,15 +461,22 @@ class AppStore {
 
   /** Persist a new absence threshold and recompute the per-course report. */
   async setAbsenceThreshold(value: number): Promise<void> {
+    const epoch = this.#epoch;
+    const accountId = this.accountId;
     const saved = await api.studySettingsSet({ absenceThreshold: value });
+    if (!this.#isCurrentSession(epoch, accountId)) return;
     this.study = saved;
     await this.loadStudy();
   }
 
   async loadGpa(): Promise<void> {
-    if (!this.accountId || this.locked) return;
+    const epoch = this.#epoch;
+    const accountId = this.accountId;
+    if (!accountId || this.locked) return;
     try {
-      this.gpa = await api.gpaOverview();
+      const gpa = await api.gpaOverview();
+      if (!this.#isCurrentSession(epoch, accountId)) return;
+      this.gpa = gpa;
     } catch {
       /* keep the previous snapshot */
     }
@@ -509,11 +533,14 @@ class AppStore {
   // ------------------------------------------------------ PIN lock (optional)
 
   async loadSecurity(): Promise<void> {
+    const epoch = this.#epoch;
     try {
       const s = await api.securityStatus();
+      if (epoch !== this.#epoch) return;
       this.hasPin = s.hasPin;
       this.locked = s.locked;
     } catch {
+      if (epoch !== this.#epoch) return;
       // Fail closed: a failed security-status lookup must lock the app.
       this.hasPin = true;
       this.lockLocal();
@@ -521,35 +548,49 @@ class AppStore {
   }
 
   async setPin(pin: string, currentPin?: string | null): Promise<void> {
+    const epoch = this.#epoch;
     const s = await api.securitySetPin(pin, currentPin);
+    if (epoch !== this.#epoch) return;
     this.hasPin = s.hasPin;
     this.locked = s.locked;
   }
 
   async clearPin(pin: string): Promise<void> {
+    const epoch = this.#epoch;
     const s = await api.securityClearPin(pin);
+    if (epoch !== this.#epoch) return;
     this.hasPin = s.hasPin;
     this.locked = s.locked;
   }
 
   /** Clear all sensitive UI state and show the lock screen. */
   lockLocal(): void {
+    this.#epoch++;
     this.locked = true;
     this.accountId = null;
     this.cached = null;
     this.absence = null;
     this.briefing = null;
     this.gpa = null;
-    this.announcements = [];
-    this.announcementsCheckedAt = null;
+    this.study = { absenceThreshold: 25 };
+    this.live = {};
+    this.syncRunning = false;
+    this.syncError = null;
+    this.syncErrorCode = null;
+    this.loginRunning = false;
+    this.loginError = null;
+    this.savedAccounts = [];
+    this.courseFocus = null;
+    this.timetableFocus = null;
+    this.announcementFocus = null;
+    this.toasts = [];
+    this.#announcements.reset();
     this.quickSearchOpen = false;
     this.chatOpen = false;
+    this.chatReturnScreen = 'dashboard';
     this.mobileMoreOpen = false;
     this.screen = 'dashboard';
-    this.calendarResult = null;
-    this.pdfResult = null;
-    this.printRequest = null;
-    this.pdfBusy = false;
+    this.#exports.reset();
     assistant.reset();
   }
 
@@ -559,13 +600,8 @@ class AppStore {
       const s = await api.securityLock();
       this.hasPin = s.hasPin;
       if (!s.locked) return;
-      if (assistant.streaming) {
-        try {
-          await assistant.cancel();
-        } catch {
-          /* ignore */
-        }
-      }
+      // The backend already cancelled any active assistant turn and closed
+      // the command gate; clear local state immediately afterwards.
       this.lockLocal();
     } catch (e) {
       this.toast('error', toApiError(e).message);
@@ -574,26 +610,24 @@ class AppStore {
 
   /** Called when Android backgrounds the app while a PIN is configured. */
   async handleAppLock(): Promise<void> {
-    if (assistant.streaming) {
-      try {
-        await assistant.cancel();
-      } catch {
-        /* ignore */
-      }
-    }
+    // Native onBackground has already cancelled the active turn and locked
+    // the backend, so only local state needs clearing here.
     this.lockLocal();
   }
 
   /** Refresh lock state when the app returns to the foreground. */
   async handleResume(): Promise<void> {
     if (!this.hasPin && !this.locked) return;
+    const epoch = this.#epoch;
     try {
       const sec = await api.securityStatus();
+      if (epoch !== this.#epoch) return;
       this.hasPin = sec.hasPin;
       if (sec.locked && !this.locked) {
         await this.handleAppLock();
       }
     } catch {
+      if (epoch !== this.#epoch) return;
       // Fail closed: if lock status cannot be confirmed, lock locally.
       this.hasPin = true;
       await this.handleAppLock();
@@ -644,8 +678,12 @@ class AppStore {
   }
 
   async verifyPin(pin: string): Promise<VerifyPinResult> {
+    const epoch = this.#epoch;
     try {
       await api.securityVerifyPin(pin);
+      if (epoch !== this.#epoch) {
+        return { ok: false, throttled: false, message: 'تعذّر التحقق من رمز PIN.' };
+      }
       this.locked = false;
       await this.#resumeAfterUnlock();
       return { ok: true, throttled: false, message: '' };
@@ -670,12 +708,16 @@ class AppStore {
   }
 
   async #resumeAfterUnlock(): Promise<void> {
+    const epoch = this.#epoch;
     try {
       const boot = await api.bootstrap();
+      if (epoch !== this.#epoch) return;
       this.accountId = boot.accountId;
       this.cached = boot.cached;
       await this.loadSecurity();
+      if (epoch !== this.#epoch) return;
     } catch (e) {
+      if (epoch !== this.#epoch) return;
       this.hasPin = true;
       this.lockLocal();
       this.toast('error', toApiError(e).message);
@@ -886,18 +928,25 @@ class AppStore {
   // ------------------------------------------------------------------ sync
 
   async refreshCached(): Promise<void> {
-    if (!this.accountId) return;
+    const epoch = this.#epoch;
+    const accountId = this.accountId;
+    if (!accountId || this.locked) return;
     try {
-      this.cached = await api.getCached();
+      const cached = await api.getCached();
+      if (!this.#isCurrentSession(epoch, accountId)) return;
+      this.cached = cached;
     } catch {
       /* keep the previous snapshot */
     }
+    if (!this.#isCurrentSession(epoch, accountId)) return;
     void this.loadStudy();
     void this.loadGpa();
     void this.loadAnnouncements();
   }
 
   handleSyncEvent(ev: SyncEvent): void {
+    // Ignore late backend events once locked/logged out.
+    if (this.locked || (!this.accountId && !this.loginRunning)) return;
     switch (ev.type) {
       case 'sectionStarted': {
         this.syncRunning = true;
@@ -947,25 +996,29 @@ class AppStore {
 
   /** Sync the last used account (manual button or background startup refresh). */
   async syncNow(opts: { manual?: boolean } = {}): Promise<void> {
-    if (this.syncRunning || !this.accountId) return;
+    const epoch = this.#epoch;
+    const accountId = this.accountId;
+    if (this.syncRunning || !accountId || this.locked) return;
     const manual = opts.manual === true;
     this.syncRunning = true;
     this.live = {};
     try {
       const report = await api.syncNow();
+      if (!this.#isCurrentSession(epoch, accountId)) return;
       if (report) {
         this.#applyReport(report, manual);
       } else {
         this.syncRunning = false;
       }
     } catch (e) {
+      if (!this.#isCurrentSession(epoch, accountId)) return;
       const err = toApiError(e);
       this.syncRunning = false;
       this.syncError = err.message;
       this.syncErrorCode = err.code;
       if (manual) this.toast('error', err.message, 6000);
     } finally {
-      await this.refreshCached();
+      if (this.#isCurrentSession(epoch, accountId)) await this.refreshCached();
     }
   }
 
@@ -994,10 +1047,14 @@ class AppStore {
   // --------------------------------------------------------------- account
 
   async loadSavedAccounts(): Promise<void> {
+    const epoch = this.#epoch;
+    if (this.locked) return;
     try {
-      this.savedAccounts = await api.listAccounts();
+      const accounts = await api.listAccounts();
+      if (epoch !== this.#epoch || this.locked) return;
+      this.savedAccounts = accounts;
     } catch {
-      this.savedAccounts = [];
+      if (epoch === this.#epoch && !this.locked) this.savedAccounts = [];
     }
   }
 
@@ -1010,7 +1067,8 @@ class AppStore {
     this.syncErrorCode = null;
   }
 
-  async #completeLogin(res: LoginResult): Promise<void> {
+  async #completeLogin(res: LoginResult, epoch: number): Promise<boolean> {
+    if (!this.#isCurrentSession(epoch)) return false;
     this.accountId = res.report.accountId;
     this.cached = res.cached;
     this.screen = 'dashboard';
@@ -1031,9 +1089,11 @@ class AppStore {
       }
     }
     await assistant.init();
+    if (!this.#isCurrentSession(epoch)) return false;
     void this.loadStudy();
     void this.loadAnnouncements();
     void this.loadGpa();
+    return true;
   }
 
   #loginFailed(e: unknown, saved: boolean): void {
@@ -1049,67 +1109,70 @@ class AppStore {
 
   async login(studentId: string, password: string): Promise<boolean> {
     if (this.loginRunning) return false;
+    const epoch = this.#epoch;
     this.#beginLogin();
     try {
       const res = await api.login(studentId.trim(), password);
-      await this.#completeLogin(res);
-      return true;
+      if (!this.#isCurrentSession(epoch)) return false;
+      return await this.#completeLogin(res, epoch);
     } catch (e) {
-      this.#loginFailed(e, false);
+      if (this.#isCurrentSession(epoch)) this.#loginFailed(e, false);
       return false;
     } finally {
-      this.loginRunning = false;
-      this.syncRunning = false;
-      this.live = {};
+      if (epoch === this.#epoch) {
+        this.loginRunning = false;
+        this.syncRunning = false;
+        this.live = {};
+      }
     }
   }
 
   /** One-click login to an account saved on this device. */
   async loginSaved(accountId: string): Promise<boolean> {
     if (this.loginRunning) return false;
+    const epoch = this.#epoch;
     this.#beginLogin();
     try {
       const res = await api.loginSaved(accountId);
-      await this.#completeLogin(res);
-      return true;
+      if (!this.#isCurrentSession(epoch)) return false;
+      return await this.#completeLogin(res, epoch);
     } catch (e) {
-      this.#loginFailed(e, true);
+      if (this.#isCurrentSession(epoch)) this.#loginFailed(e, true);
       return false;
     } finally {
-      this.loginRunning = false;
-      this.syncRunning = false;
-      this.live = {};
+      if (epoch === this.#epoch) {
+        this.loginRunning = false;
+        this.syncRunning = false;
+        this.live = {};
+      }
     }
   }
 
   #resetLocal(): void {
+    this.#epoch++;
     this.accountId = null;
     this.cached = null;
     this.live = {};
     this.syncRunning = false;
     this.syncError = null;
     this.syncErrorCode = null;
+    this.loginRunning = false;
     this.loginError = null;
     this.courseFocus = null;
     this.timetableFocus = null;
     this.announcementFocus = null;
     this.quickSearchOpen = false;
-    this.calendarResult = null;
     this.study = { absenceThreshold: 25 };
     this.absence = null;
     this.briefing = null;
     this.gpa = null;
-    this.announcements = [];
-    this.announcementsCheckedAt = null;
-    this.announcementsError = null;
-    this.announcementsSyncing = false;
+    this.#announcements.reset();
     this.screen = 'dashboard';
     this.chatOpen = false;
     this.chatReturnScreen = 'dashboard';
     this.mobileMoreOpen = false;
-    this.pdfResult = null;
-    this.printRequest = null;
-    this.pdfBusy = false;
+    this.toasts = [];
+    this.#exports.reset();
     assistant.reset();
   }
 
@@ -1137,7 +1200,7 @@ class AppStore {
       this.#resetLocal();
     }
     this.savedAccounts = this.savedAccounts.filter((a) => a.accountId !== accountId);
-    this.toast('success', 'تم حذف الحساب وبياناته من هذا الجهاز.');
+    if (!this.locked) this.toast('success', 'تم حذف الحساب وبياناته من هذا الجهاز.');
     return true;
   }
 

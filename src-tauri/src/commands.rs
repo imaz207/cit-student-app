@@ -296,6 +296,9 @@ pub async fn sync_now(
 #[tauri::command]
 pub async fn logout(state: State<'_, AppState>) -> Result<(), AppError> {
     ensure_unlocked(&state)?;
+    state.cancel_active_turn();
+    // Serialise with login/sync so signing out cannot race an in-flight sync.
+    let _guard = crate::state::sync_lock().lock().await;
     state.cit.sign_out().await?;
     #[cfg(target_os = "android")]
     crate::android_bg::refresh_schedule(state.inner());
@@ -317,6 +320,7 @@ pub async fn forget_account(
     if !valid_account_id(&account_id) {
         return Err(AppError::new("invalid_input", "معرّف الحساب غير صالح."));
     }
+    state.cancel_active_turn();
     // Serialise with in-flight syncs so a background/foreground sync racing
     // with deletion can never recreate the account or its related data.
     let _guard = crate::state::sync_lock().lock().await;
@@ -706,19 +710,20 @@ pub async fn reminders_settings_set(
     settings: RemindersSettings,
 ) -> Result<RemindersSettings, AppError> {
     ensure_unlocked(&state)?;
-    #[cfg(target_os = "android")]
-    let was_enabled = reminders::load_settings(&state.cit.store).enabled;
+    let previous = reminders::load_settings(&state.cit.store);
     let saved = reminders::save_settings(&state.cit.store, &settings)?;
     #[cfg(not(target_os = "android"))]
     {
         let autolaunch = app.autolaunch();
         if saved.autostart {
-            autolaunch.enable().map_err(|e| {
-                AppError::new(
+            if let Err(e) = autolaunch.enable() {
+                // Keep persisted preferences consistent with OS state.
+                let _ = reminders::save_settings(&state.cit.store, &previous);
+                return Err(AppError::new(
                     "autostart_failed",
                     format!("تعذّر تفعيل بدء التشغيل التلقائي مع ويندوز: {e}"),
-                )
-            })?;
+                ));
+            }
         } else {
             // Removing a value that was never created is harmless; ignore errors.
             let _ = autolaunch.disable();
@@ -727,13 +732,16 @@ pub async fn reminders_settings_set(
     #[cfg(target_os = "android")]
     {
         let _ = &app;
-        cit_mobile::background_sync_set_enabled(saved.enabled).map_err(|e| {
-            AppError::new(
+        if let Err(e) = cit_mobile::background_sync_set_enabled(saved.enabled) {
+            // Keep persisted preferences consistent with native scheduling.
+            let _ = reminders::save_settings(&state.cit.store, &previous);
+            let _ = cit_mobile::background_sync_set_enabled(previous.enabled);
+            return Err(AppError::new(
                 "reminders_failed",
                 format!("تعذّر تحديث جدولة التذكيرات: {e}"),
-            )
-        })?;
-        if saved.enabled && !was_enabled {
+            ));
+        }
+        if saved.enabled && !previous.enabled {
             let _ = cit_mobile::background_sync_trigger_now();
         }
         crate::android_bg::refresh_schedule(state.inner());
@@ -857,7 +865,9 @@ pub async fn security_verify_pin(
 pub async fn security_lock(state: State<'_, AppState>) -> Result<SecurityStatus, AppError> {
     let has_pin = security::has_pin(state.cit.secrets.as_ref())?;
     if has_pin {
-        state.set_locked(true);
+        // Cancel server-side too: the frontend cannot call assistant_cancel
+        // after the lock command flips the gate.
+        state.engage_lock();
     }
     Ok(SecurityStatus {
         has_pin,
@@ -999,6 +1009,21 @@ mod tests {
         assert_eq!(err.code, "locked");
         state.set_locked(false);
         assert!(ensure_unlocked(&state).is_ok());
+    }
+
+    #[test]
+    fn engaging_lock_cancels_active_assistant_turn() {
+        let secrets: Arc<dyn cit_core::secrets::SecretStore> = Arc::new(MemorySecretStore::new());
+        let state = test_state(secrets, false);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        *state.active_turn.lock().unwrap() = Some(crate::state::ActiveTurn {
+            id: "turn-1".into(),
+            cancel: cancel.clone(),
+        });
+        assert!(!cancel.is_cancelled());
+        state.engage_lock();
+        assert!(state.is_locked());
+        assert!(cancel.is_cancelled());
     }
 
     #[test]

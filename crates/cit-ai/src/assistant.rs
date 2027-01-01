@@ -370,6 +370,14 @@ impl AssistantService {
     /// finishes with a terminal event (`Done`, `Cancelled` or `Error`).
     pub async fn run_turn(&self, req: RunRequest) {
         let tx = &req.tx;
+        if req.cancel.is_cancelled() {
+            let _ = tx.send(AiEvent::Cancelled {
+                conversation_id: req.conversation_id.clone().unwrap_or_default(),
+                message_id: None,
+                partial: String::new(),
+            });
+            return;
+        }
         let text = req.text.trim();
         if text.is_empty() {
             let _ = tx.send(error_event(&AiError::InvalidConfig(
@@ -451,9 +459,15 @@ impl AssistantService {
             },
             None => match self
                 .store
-                .create_conversation(&req.account_id, &title_for(text))
+                .create_conversation_for_existing_account(&req.account_id, &title_for(text))
             {
-                Ok(conv) => (conv, true),
+                Ok(Some(conv)) => (conv, true),
+                Ok(None) => {
+                    let _ = tx.send(error_event(&AiError::InvalidConfig(
+                        "الحساب غير موجود أو تم حذفه من هذا الجهاز.".into(),
+                    )));
+                    return;
+                }
                 Err(e) => {
                     let _ = tx.send(error_event(&AiError::from(e)));
                     return;

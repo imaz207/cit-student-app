@@ -242,15 +242,7 @@ pub extern "system" fn Java_app_cit_mobile_NativeBridge_onBackground(_env: JNIEn
         if !has_pin {
             return;
         }
-        if let Some(turn) = state
-            .active_turn
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-        {
-            turn.cancel.cancel();
-        }
-        state.set_locked(true);
+        state.engage_lock();
         let _ = app.emit(EVENT_APP_LOCK, true);
     });
 }
