@@ -28,6 +28,7 @@ tracing.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 reqwest.workspace = true
+url.workspace = true
 argon2 = "0.5"
 base64 = "0.22"
 

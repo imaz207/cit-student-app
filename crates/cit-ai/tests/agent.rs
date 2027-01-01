@@ -519,14 +519,20 @@ async fn not_configured_and_validation_errors_emit_error_without_creating_conver
     assert!(service.list_conversations("acc_test").unwrap().is_empty());
     assert!(server.received_requests().await.unwrap().is_empty());
 
-    // Missing base URL (use a preset that has no default URL; presets with a
-    // default URL fill it when settings are loaded).
+    // Missing base URL is rejected on save. A legacy row that already lacks a
+    // URL is still rejected at run time before any request/conversation.
     service.save_api_key("openai-compatible", "sk-x").unwrap();
     let mut bad = settings.clone();
     bad.provider_id = "openai-compatible".into();
     bad.base_url = String::new();
     bad.model = "some-model".into();
-    service.save_settings(&bad).unwrap();
+    assert!(matches!(
+        service.save_settings(&bad),
+        Err(cit_ai::AiError::InvalidConfig(_))
+    ));
+    env.store
+        .set_setting_json(cit_ai::settings::SETTINGS_KEY, &bad)
+        .unwrap();
     let (tx, mut rx) = unbounded_channel();
     service
         .run_turn(RunRequest {
@@ -928,7 +934,7 @@ async fn settings_keys_connection_test_and_unredacted_mode() {
     rig.service.save_api_key("tmp-provider", "  ").unwrap();
     assert!(!rig.service.has_api_key("tmp-provider").unwrap());
 
-    // Connection test caches the model list and picks the first model when blank.
+    // Connection test returns models without persisting settings/models/key.
     Mock::given(method("GET"))
         .and(path("/v1/models"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -936,16 +942,24 @@ async fn settings_keys_connection_test_and_unredacted_mode() {
         })))
         .mount(&rig.server)
         .await;
-    let mut probe = rig.service.settings();
+    let before = rig.service.settings();
+    let mut probe = before.clone();
     probe.model = String::new();
     let check = rig.service.test_connection(&probe, None).await.unwrap();
     assert!(check.ok);
     assert_eq!(check.models, vec!["alpha", "zeta"]);
     let after = rig.service.settings();
-    assert_eq!(after.models, vec!["alpha", "zeta"]);
-    assert_eq!(after.model, "alpha");
+    assert_eq!(after.models, before.models);
+    assert_eq!(after.model, before.model);
+    assert_eq!(after, before);
 
-    // Key override works even without a stored key for that provider.
+    // Listing models likewise does not persist the fetched list.
+    let models = rig.service.list_models(&probe, None).await.unwrap();
+    assert_eq!(models, vec!["alpha", "zeta"]);
+    assert_eq!(rig.service.settings(), before);
+
+    // Key override works even without a stored key for that provider, and is
+    // never persisted by a test.
     let mut other = rig.service.settings();
     other.provider_id = "no-key-saved".into();
     let check = rig
@@ -954,6 +968,7 @@ async fn settings_keys_connection_test_and_unredacted_mode() {
         .await
         .unwrap();
     assert!(check.ok);
+    assert!(!rig.service.has_api_key("no-key-saved").unwrap());
 
     // Unredacted mode includes identity fields in fallback context.
     let rig2 = make_rig().await;
@@ -1054,25 +1069,71 @@ async fn hardening_input_limits_and_identifier_sanitisation() {
     assert!(rig.service.has_api_key("bad\nid").is_err());
     assert!(rig.service.delete_api_key("").is_err());
 
-    // Settings sanitisation bounds every field.
-    let mut s = rig.service.settings();
+    // Invalid settings are rejected instead of silently rewritten/truncated.
+    let base = rig.service.settings();
+    let mut s = base.clone();
     s.provider_id = " custom id/../ ".into();
+    assert!(rig.service.save_settings(&s).is_err());
+
+    let mut s = base.clone();
+    s.provider_id = format!("p{}", "a".repeat(70));
+    assert!(rig.service.save_settings(&s).is_err());
+
+    let mut s = base.clone();
     s.base_url = format!("https://api.example.com/{}", "a".repeat(700));
-    s.model = format!("  {}  ", "m".repeat(300));
+    assert!(rig.service.save_settings(&s).is_err());
+
+    let mut s = base.clone();
+    s.base_url = "http://remote.example.com/v1".into();
+    assert!(rig.service.save_settings(&s).is_err());
+
+    let mut s = base.clone();
+    s.model = "   ".into();
+    assert!(rig.service.save_settings(&s).is_err());
+
+    let mut s = base.clone();
+    s.model = "bad model".into();
+    assert!(rig.service.save_settings(&s).is_err());
+
+    let mut s = base.clone();
+    s.model = "m".repeat(300);
+    assert!(rig.service.save_settings(&s).is_err());
+
+    // API keys reject whitespace/control characters and absurd lengths.
+    assert!(rig
+        .service
+        .save_api_key("test-provider", "sk test")
+        .is_err());
+    assert!(rig
+        .service
+        .save_api_key("test-provider", "sk-test\nline2")
+        .is_err());
+    assert!(rig
+        .service
+        .save_api_key("test-provider", &"k".repeat(4097))
+        .is_err());
+    assert!(rig
+        .service
+        .test_connection(&base, Some("sk inline"))
+        .await
+        .is_err());
+    // The failed attempts did not replace the stored valid key/settings.
+    assert_eq!(
+        rig.service.api_key("test-provider").unwrap().as_deref(),
+        Some("sk-test")
+    );
+    assert_eq!(rig.service.settings(), base);
+
+    // Long free-form instructions are bounded and the model list is normalised.
+    let mut s = base.clone();
     s.custom_instructions = "ت".repeat(2500);
     s.models = vec![
-        format!("  {}  ", "x".repeat(300)),
         " b ".into(),
         "b".into(),
         "   ".into(),
+        format!("  {}  ", "x".repeat(300)),
     ];
     let saved = rig.service.save_settings(&s).unwrap();
-    assert!(saved.provider_id.starts_with("customid"));
-    assert!(!saved.provider_id.contains('/') && !saved.provider_id.contains(' '));
-    assert!(saved.base_url.chars().count() <= 500);
-    assert!(saved.model.chars().count() <= 200);
     assert_eq!(saved.custom_instructions.chars().count(), 2000);
-    assert_eq!(saved.models.len(), 2);
-    assert_eq!(saved.models[0], "b");
-    assert!(saved.models[1].chars().count() <= 200);
+    assert_eq!(saved.models, vec!["b"]);
 }

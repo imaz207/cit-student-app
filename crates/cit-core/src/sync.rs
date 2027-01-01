@@ -440,34 +440,36 @@ impl<'a> SyncEngine<'a> {
             return;
         };
         let now = now_unix();
-        let existing = self.store.get_account(account_id).ok().flatten();
+        let Some(existing) = self.store.get_account(account_id).ok().flatten() else {
+            // The account was forgotten while the sync was in flight; never
+            // recreate it or write any of its related data.
+            return;
+        };
         let account = AccountRecord {
             account_id: account_id.to_string(),
             student_id: if dashboard.profile.student_id.is_empty() {
-                existing
-                    .as_ref()
-                    .map(|a| a.student_id.clone())
-                    .unwrap_or_default()
+                existing.student_id.clone()
             } else {
                 dashboard.profile.student_id.clone()
             },
             display_name: if dashboard.profile.full_name.is_empty() {
-                existing
-                    .as_ref()
-                    .map(|a| a.display_name.clone())
-                    .unwrap_or_default()
+                existing.display_name.clone()
             } else {
                 dashboard.profile.full_name.clone()
             },
             department: non_empty(&dashboard.profile.department)
-                .or_else(|| existing.as_ref().and_then(|a| a.department.clone())),
-            term: non_empty(&dashboard.profile.term)
-                .or_else(|| existing.as_ref().and_then(|a| a.term.clone())),
-            created_at: existing.as_ref().map(|a| a.created_at).unwrap_or(now),
+                .or_else(|| existing.department.clone()),
+            term: non_empty(&dashboard.profile.term).or_else(|| existing.term.clone()),
+            created_at: existing.created_at,
             last_used_at: now,
         };
-        if let Err(e) = self.store.upsert_account(&account) {
-            tracing::warn!(error = %e, "failed to update account from dashboard");
+        match self.store.update_account_if_exists(&account) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => {
+                tracing::warn!(error = %e, "failed to update account from dashboard");
+                return;
+            }
         }
 
         if !self.options.fetch_photo {
@@ -476,15 +478,14 @@ impl<'a> SyncEngine<'a> {
         if let Some(rel) = dashboard.profile.photo_path.as_deref() {
             match client.fetch_photo(rel).await {
                 Ok(photo) => {
-                    if let Err(e) =
-                        self.store
-                            .save_photo(account_id, &photo.bytes, &photo.content_type, now)
-                    {
+                    if let Err(e) = self.store.save_photo_with_path(
+                        account_id,
+                        &photo.bytes,
+                        &photo.content_type,
+                        now,
+                        rel,
+                    ) {
                         tracing::warn!(error = %e, "failed to save photo");
-                    } else {
-                        let _ = self
-                            .store
-                            .meta_set(&format!("photo_path:{account_id}"), rel);
                     }
                 }
                 Err(e) => {

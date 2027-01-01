@@ -9,6 +9,9 @@ use serde::Serialize;
 pub struct AppError {
     pub code: String,
     pub message: String,
+    /// Suggested wait in seconds for throttled errors (e.g. PIN attempts).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after_secs: Option<i64>,
 }
 
 impl AppError {
@@ -16,7 +19,13 @@ impl AppError {
         Self {
             code: code.into(),
             message: message.into(),
+            retry_after_secs: None,
         }
+    }
+
+    pub fn with_retry_after_secs(mut self, secs: i64) -> Self {
+        self.retry_after_secs = Some(secs.max(1));
+        self
     }
 }
 
@@ -30,18 +39,12 @@ impl std::error::Error for AppError {}
 
 impl From<cit_core::CoreError> for AppError {
     fn from(err: cit_core::CoreError) -> Self {
-        Self {
-            code: err.code().to_string(),
-            message: err.to_string(),
-        }
+        Self::new(err.code(), err.to_string())
     }
 }
 
 impl From<cit_ai::AiError> for AppError {
     fn from(err: cit_ai::AiError) -> Self {
-        Self {
-            code: err.code().to_string(),
-            message: err.to_string(),
-        }
+        Self::new(err.code(), err.to_string())
     }
 }

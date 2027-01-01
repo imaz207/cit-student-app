@@ -47,7 +47,7 @@ npm run tauri -- build
 2. يشغّل `npm --prefix ui run check` ثم `cargo test --workspace` ثم
    `cargo clippy --workspace --all-targets -- -D warnings` (تُتخطّى مع `-SkipChecks`).
 3. يبني الإصدار عبر `npm --prefix ui run tauri -- build`:
-   - `profile.release`: `opt-level = "s"`، LTO، `codegen-units = 1`، `panic = "abort"`، `strip`.
+   - `profile.release`: `opt-level = "s"`، LTO، `codegen-units = 1`، `panic = "unwind"` (ضروري لالتقاط `catch_unwind` عند حدود JNI بدلاً من إجهاض العملية)، `strip`.
    - الواجهة تُبنى أولاً عبر `beforeBuildCommand` وتُضمَّن في الملف التنفيذي، ولا يوجد mock
      تطوير في بناء الإنتاج.
 4. إن مُرِّر `-Android` يستدعي `scripts\android-build.ps1 -SkipChecks -NoCopy` لبناء APK عالمي

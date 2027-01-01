@@ -67,7 +67,11 @@ impl ToolBackend for TauriBackend {
             let progress = move |ev: SyncEvent| {
                 let _ = app.emit(crate::state::EVENT_SYNC, &ev);
             };
-            match self.cit.sync_now(&self.account_id, Some(&progress)).await {
+            let result = self.cit.sync_now(&self.account_id, Some(&progress)).await;
+            let ok =
+                matches!(&result, Ok(report) if crate::reminders::sync_report_succeeded(report));
+            crate::reminders::note_manual_sync_result(&self.cit.store, cit_core::now_unix(), ok);
+            match result {
                 Ok(report) => SyncToolOutcome::from_report(&report),
                 Err(e) => SyncToolOutcome::failure(
                     format!("تعذر تحديث البيانات: {e}"),

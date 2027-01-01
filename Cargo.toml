@@ -28,5 +28,7 @@ url = "2"
 opt-level = "s"
 lto = true
 codegen-units = 1
-panic = "abort"
+# Keep unwinding enabled so the catch_unwind guards at JNI/FFI boundaries can
+# convert a Rust panic into a safe error instead of aborting the whole process.
+panic = "unwind"
 strip = true

@@ -250,6 +250,8 @@ impl CitClient {
         let status = resp.status();
         let location = header_str(resp.headers(), LOCATION.as_str());
         let cookies = parse_set_cookies(resp.headers());
+        let content_type = header_str(resp.headers(), CONTENT_TYPE.as_str());
+        let cf_mitigated = header_str(resp.headers(), "cf-mitigated");
 
         if status.is_redirection() {
             if location.to_ascii_lowercase().contains("dashboard.php") {
@@ -260,21 +262,31 @@ impl CitClient {
                 if self.session_cookie().is_some() {
                     return Ok(());
                 }
-                return Err(CoreError::Other("لم تستلم جلسة صالحة من المنظومة.".into()));
+                return Err(CoreError::UnexpectedPortalResponse);
+            }
+            let lower_loc = location.to_ascii_lowercase();
+            if lower_loc.contains("index.php") || lower_loc.contains("login") {
+                return Err(CoreError::InvalidCredentials);
+            }
+            if has_any_marker(&location, SECURITY_CHALLENGE_MARKERS)
+                || cf_mitigated.to_ascii_lowercase().contains("challenge")
+            {
+                return Err(CoreError::PortalSecurityChallenge);
+            }
+            if has_any_marker(&location, MAINTENANCE_MARKERS) {
+                return Err(CoreError::PortalMaintenance);
             }
             return Err(CoreError::Http {
                 status: status.as_u16(),
             });
         }
 
-        if status == StatusCode::OK {
-            // Login form rendered again -> wrong credentials.
-            return Err(CoreError::InvalidCredentials);
-        }
-
-        Err(CoreError::Http {
-            status: status.as_u16(),
-        })
+        // Read a bounded body so 200 pages can be classified (login form vs.
+        // maintenance/challenge/unexpected HTML); response objects are consumed.
+        let body = read_limited(resp, MAX_HTML_BYTES, "تسجيل الدخول").await?;
+        let html = String::from_utf8_lossy(&body);
+        let is_html = content_type.to_ascii_lowercase().contains("html") || html.contains("<html");
+        classify_login_response(status, &html, is_html, &cf_mitigated)
     }
 
     /// Best-effort logout on the portal, then always clear the local session.
@@ -435,6 +447,93 @@ impl CitClient {
             content_type,
         })
     }
+}
+
+const MAINTENANCE_MARKERS: &[&str] = &[
+    "under maintenance",
+    "under construction",
+    "maintenance mode",
+    "scheduled maintenance",
+    "temporarily unavailable",
+    "service unavailable",
+    "قيد الصيانة",
+    "أعمال الصيانة",
+    "صيانة مؤقتة",
+    "تحت الصيانة",
+];
+
+const SECURITY_CHALLENGE_MARKERS: &[&str] = &[
+    "just a moment",
+    "checking your browser",
+    "attention required",
+    "cf-browser-verification",
+    "cf-chl",
+    "challenge-platform",
+    "cloudflare",
+    "captcha",
+    "recaptcha",
+    "hcaptcha",
+    "security check",
+    "ddos protection",
+    "تحقق أمني",
+    "التحقق الأمني",
+];
+
+fn has_any_marker(text: &str, markers: &[&str]) -> bool {
+    let lower = text.to_ascii_lowercase();
+    markers.iter().any(|m| lower.contains(m))
+}
+
+fn looks_like_login_form(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    lower.contains("type=\"password\"")
+        || lower.contains("type='password'")
+        || (lower.contains("name=\"username\"") && lower.contains("name=\"login\""))
+        || (lower.contains("name='username'") && lower.contains("name='login'"))
+}
+
+fn classify_login_response(
+    status: StatusCode,
+    html: &str,
+    is_html: bool,
+    cf_mitigated: &str,
+) -> Result<(), CoreError> {
+    let challenge = has_any_marker(html, SECURITY_CHALLENGE_MARKERS)
+        || cf_mitigated.to_ascii_lowercase().contains("challenge")
+        || (html.to_ascii_lowercase().contains("captcha"));
+    let maintenance = has_any_marker(html, MAINTENANCE_MARKERS);
+
+    if status == StatusCode::OK {
+        if !is_html {
+            return Err(CoreError::UnexpectedPortalResponse);
+        }
+        if challenge {
+            return Err(CoreError::PortalSecurityChallenge);
+        }
+        if maintenance {
+            return Err(CoreError::PortalMaintenance);
+        }
+        // The login form rendered again with HTTP 200 -> wrong credentials.
+        if looks_like_login_form(html) {
+            return Err(CoreError::InvalidCredentials);
+        }
+        return Err(CoreError::UnexpectedPortalResponse);
+    }
+
+    if challenge || matches!(status.as_u16(), 401 | 403 | 429) {
+        return Err(CoreError::PortalSecurityChallenge);
+    }
+    if maintenance {
+        return Err(CoreError::PortalMaintenance);
+    }
+    if status.is_server_error() {
+        return Err(CoreError::PortalUnavailable {
+            status: status.as_u16(),
+        });
+    }
+    Err(CoreError::Http {
+        status: status.as_u16(),
+    })
 }
 
 fn header_str(headers: &HeaderMap, name: &str) -> String {

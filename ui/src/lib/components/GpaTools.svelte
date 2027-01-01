@@ -162,8 +162,10 @@
   }
 
   const baseline = $derived(overview?.cumulativeGpa ?? null);
+  const cumulativeAvailable = $derived(overview?.cumulativeAvailable ?? false);
+  const cumulativeNote = $derived(overview?.cumulativeNote ?? null);
   const cumulativeDelta = $derived.by(() => {
-    if (!sim || sim.cumulativeGpa == null || baseline == null) return null;
+    if (!sim || !sim.cumulativeAvailable || sim.cumulativeGpa == null || baseline == null) return null;
     return Math.round((sim.cumulativeGpa - baseline) * 100) / 100;
   });
 </script>
@@ -238,6 +240,12 @@
       <span>لا توجد مقررات مسجلة في الفصل الحالي لحساب التوقع.</span>
     </div>
   {:else}
+    {#if overview && !cumulativeAvailable}
+      <div class="sim-error" role="status">
+        <Icon name="alert" size={15} />
+        {cumulativeNote ?? 'تعذّر حساب المعدل التراكمي المتوقع لعدم توفر بيانات كافية في كشف الدرجات.'}
+      </div>
+    {/if}
     <div class="sim-grid">
       {#each courses as c (c.key)}
         {let val = $derived(choices[c.key])}
@@ -314,21 +322,28 @@
         </div>
         <div class="sim-metric">
           <span class="sim-metric-label">المعدل التراكمي المتوقع</span>
-          <span class="sim-metric-val num">
-            {sim.cumulativeGpa != null ? fmtNum(sim.cumulativeGpa, 2) : '—'}
-          </span>
-          <span class="sim-metric-sub tiny muted">
-            {#if baseline != null}
-              الحالي: {fmtNum(baseline, 2)}
-              {#if cumulativeDelta != null && Math.abs(cumulativeDelta) > 0.004}
-                <b class={{ 'delta-up': cumulativeDelta > 0, 'delta-down': cumulativeDelta < 0 }}>
-                  ({cumulativeDelta > 0 ? '+' : ''}{fmtNum(cumulativeDelta, 2)})
-                </b>
+          {#if !sim.cumulativeAvailable}
+            <span class="sim-metric-val num">—</span>
+            <span class="sim-metric-sub tiny muted">
+              {sim.cumulativeNote ?? 'غير متاح لعدم توفر بيانات كافية في كشف الدرجات.'}
+            </span>
+          {:else}
+            <span class="sim-metric-val num">
+              {sim.cumulativeGpa != null ? fmtNum(sim.cumulativeGpa, 2) : '—'}
+            </span>
+            <span class="sim-metric-sub tiny muted">
+              {#if baseline != null}
+                الحالي: {fmtNum(baseline, 2)}
+                {#if cumulativeDelta != null && Math.abs(cumulativeDelta) > 0.004}
+                  <b class={{ 'delta-up': cumulativeDelta > 0, 'delta-down': cumulativeDelta < 0 }}>
+                    ({cumulativeDelta > 0 ? '+' : ''}{fmtNum(cumulativeDelta, 2)})
+                  </b>
+                {/if}
+              {:else}
+                {fmtNum(sim.projectedUnits)} وحدة تراكمية
               {/if}
-            {:else}
-              {fmtNum(sim.projectedUnits)} وحدة تراكمية
-            {/if}
-          </span>
+            </span>
+          {/if}
         </div>
         {#if simBusy}
           <span class="sim-spinner"><span class="spinner spinner-sm"></span></span>

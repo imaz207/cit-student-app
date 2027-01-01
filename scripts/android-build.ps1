@@ -81,6 +81,24 @@ function Add-LineIfMissing([string]$Path, [string]$Line) {
     }
 }
 
+function Assert-BackupDisabledManifest([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { Stop-Build "Merged manifest not found: $Path" }
+    $doc = New-Object System.Xml.XmlDocument
+    $doc.LoadXml([IO.File]::ReadAllText($Path))
+    $app = $doc.SelectSingleNode('/manifest/application')
+    if (-not $app) { Stop-Build "Manifest lacks <application>: $Path" }
+    $ns = 'http://schemas.android.com/apk/res/android'
+    if ($app.GetAttribute('allowBackup', $ns) -ne 'false') {
+        Stop-Build "Manifest does not disable Android backup (allowBackup=false): $Path"
+    }
+    if ($app.GetAttribute('fullBackupContent', $ns) -notmatch 'backup_rules') {
+        Stop-Build "Manifest lacks fullBackupContent backup rules: $Path"
+    }
+    if ($app.GetAttribute('dataExtractionRules', $ns) -notmatch 'data_extraction_rules') {
+        Stop-Build "Manifest lacks dataExtractionRules: $Path"
+    }
+}
+
 # ------------------------------------------------------------ environment
 $jdk = $env:JAVA_HOME
 if (-not $jdk -or -not (Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe'))) {
@@ -111,7 +129,7 @@ if (-not $ndk) { Stop-Build 'Android NDK not found. Set NDK_HOME first.' }
 $env:NDK_HOME = $ndk
 
 $nodeDir = 'C:\Program Files\nodejs'
-if ((Test-Path -LiteralPath (Join-Path $nodeDir 'node.exe')) -and ($env:PATH -notlike "*$nodeDir*")) {
+if ((Test-Path -LiteralPath (Join-Path $nodeDir 'node.exe')) -and -not (Get-Command node -ErrorAction SilentlyContinue)) {
     $env:PATH = "$nodeDir;$env:PATH"
 }
 $buildTools = Get-ChildItem -LiteralPath (Join-Path $sdk 'build-tools') -Directory -ErrorAction SilentlyContinue |
@@ -185,6 +203,75 @@ if (Test-Path -LiteralPath $filePaths) {
         $fp = $fp -replace '</paths>', '  <files-path name="cit_exports" path="cit-exports/" />' + "`n</paths>"
         Write-Utf8 $filePaths $fp
     }
+}
+
+# 2b. Disable Android backup and device-to-device transfer of all local data.
+#     The generated project is gitignored, so re-apply the manifest attributes
+#     and exclusion rules on every build (in addition to the tracked manifest
+#     and resources in crates/cit-mobile/android).
+$backupRulesXml = @'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Disable all Android Auto Backup of local app data (Android 11 and lower). -->
+<full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>
+'@
+$dataExtractionRulesXml = @'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Disable cloud backup and device-to-device transfer of local app data (Android 12+). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>
+'@
+$xmlResDir = Join-Path $androidDir 'app\src\main\res\xml'
+Write-Utf8 (Join-Path $xmlResDir 'backup_rules.xml') $backupRulesXml
+Write-Utf8 (Join-Path $xmlResDir 'data_extraction_rules.xml') $dataExtractionRulesXml
+$manifestPath = Join-Path $androidDir 'app\src\main\AndroidManifest.xml'
+if (Test-Path -LiteralPath $manifestPath) {
+    $manifestText = [IO.File]::ReadAllText($manifestPath)
+    $manifestAttrs = @(
+        @{ Name = 'android:allowBackup'; Value = 'false' },
+        @{ Name = 'android:fullBackupContent'; Value = '@xml/backup_rules' },
+        @{ Name = 'android:dataExtractionRules'; Value = '@xml/data_extraction_rules' },
+        @{ Name = 'android:banner'; Value = '@mipmap/ic_launcher' }
+    )
+    $patchedManifest = [regex]::Replace($manifestText, '(?s)<application\b[^>]*>', {
+        param($m)
+        $tag = $m.Value
+        foreach ($attr in $manifestAttrs) {
+            if ($tag -notmatch ('\b' + [regex]::Escape($attr.Name) + '\s*=')) {
+                $tag = $tag -replace '\s*>$', ("`n        " + $attr.Name + '="' + $attr.Value + '">')
+            }
+        }
+        return $tag
+    })
+    # The template declares optional AndroidTV support (LEANBACK_LAUNCHER);
+    # Android lint requires a TV banner (added above) and an explicit optional
+    # touchscreen feature for shared phone/TV manifests.
+    if ($patchedManifest -notmatch 'android\.hardware\.touchscreen') {
+        $touchFeature = '<uses-feature android:name="android.hardware.touchscreen" android:required="false" />' + "`n    "
+        $patchedManifest = $patchedManifest -replace '<application\b', ($touchFeature + '<application')
+    }
+    # Write unconditionally so Gradle always re-runs the manifest merger and
+    # the post-build check below verifies a fresh merged/packaged manifest.
+    Write-Utf8 $manifestPath $patchedManifest
 }
 
 # 3. Gradle Rust build task: Gradle calls back into the running Tauri CLI via
@@ -387,9 +474,29 @@ try {
 }
 
 $profileDir = if ($DebugBuild) { 'debug' } else { 'release' }
+$profilePattern = if ($DebugBuild) { '*Debug*' } else { '*Release*' }
 $apk = Join-Path $androidDir ("app\build\outputs\apk\universal\$profileDir\app-universal-$profileDir.apk")
 if (-not (Test-Path -LiteralPath $apk)) {
     Stop-Build "APK not found at $apk"
+}
+
+# Verify the freshly merged + packaged manifests (not just the source
+# manifest) disable Android backup and device transfer.
+Write-Step 'Verifying freshly merged manifest backup settings'
+foreach ($manifestRootName in @('merged_manifests', 'packaged_manifests')) {
+    $manifestRoot = Join-Path $androidDir ("app\build\intermediates\" + $manifestRootName)
+    $freshManifest = Get-ChildItem -LiteralPath $manifestRoot -Recurse -Filter 'AndroidManifest.xml' -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -like $profilePattern } |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+    if (-not $freshManifest) {
+        Stop-Build "No $manifestRootName manifest found for the $profileDir build"
+    }
+    # Gradle may legitimately skip the manifest-merger task on incremental
+    # builds when the source manifest content is unchanged, so validate the
+    # generated merged/packaged output rather than relying on its mtime.
+    Assert-BackupDisabledManifest $freshManifest.FullName
+    Write-Host ("  OK: " + $freshManifest.FullName)
 }
 
 # ------------------------------------------------------------ verification
@@ -418,6 +525,22 @@ try {
         }
         if (-not $DebugBuild -and $nativeLine -match "'x86'") {
             Stop-Build 'Universal APK unexpectedly contains x86 libraries'
+        }
+    }
+    if ($buildTools) {
+        $aapt2 = Join-Path $buildTools.FullName 'aapt2.exe'
+        if (Test-Path -LiteralPath $aapt2) {
+            $xmltree = & $aapt2 dump xmltree $verifyApk --file AndroidManifest.xml 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { Stop-Build 'aapt2 dump xmltree failed' }
+            if ($xmltree -notmatch 'android:allowBackup\([^)]*\)=false') {
+                Stop-Build 'APK manifest does not set allowBackup=false'
+            }
+            if ($xmltree -notmatch 'android:fullBackupContent\([^)]*\)=@0x[0-9a-fA-F]+') {
+                Stop-Build 'APK manifest lacks fullBackupContent rules'
+            }
+            if ($xmltree -notmatch 'android:dataExtractionRules\([^)]*\)=@0x[0-9a-fA-F]+') {
+                Stop-Build 'APK manifest lacks dataExtractionRules'
+            }
         }
     }
     if (-not $DebugBuild -and $buildTools) {

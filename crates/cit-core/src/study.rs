@@ -535,6 +535,11 @@ pub struct GpaOverview {
     pub cumulative_gpa: Option<f64>,
     pub cumulative_points: f64,
     pub cumulative_units: f64,
+    /// Whether cumulative points/units are known well enough to project a
+    /// simulated cumulative GPA.
+    pub cumulative_available: bool,
+    /// Explanation shown when `cumulative_available` is false.
+    pub cumulative_note: Option<String>,
     pub current_courses: Vec<GpaCourseOption>,
     pub grade_scale: Vec<GradeOption>,
 }
@@ -555,6 +560,11 @@ pub struct GpaSimulation {
     pub term_points: f64,
     pub projected_units: f64,
     pub projected_points: f64,
+    /// False when the transcript lacks the baseline data needed to project
+    /// the cumulative GPA; `cumulative_gpa`/projected totals are then unset.
+    pub cumulative_available: bool,
+    /// Explanation for why the cumulative projection is unavailable.
+    pub cumulative_note: Option<String>,
 }
 
 fn round2(v: f64) -> f64 {
@@ -625,21 +635,76 @@ pub fn gpa_overview(transcript: Option<&Transcript>, courses: Option<&CoursesPag
         }
     }
 
-    let (cumulative_gpa, final_units, final_points) = if cumulative_units > 0.0 {
-        (
-            term_totals(cumulative_units, cumulative_points),
-            cumulative_units,
-            cumulative_points,
-        )
-    } else if let Some(tr) = transcript {
-        (
-            tr.summary.final_gpa,
-            tr.summary.completed_units.unwrap_or(0.0),
-            0.0,
-        )
-    } else {
-        (None, 0.0, 0.0)
-    };
+    let (cumulative_gpa, final_units, final_points, cumulative_available, cumulative_note) =
+        if cumulative_units > 0.0 {
+            (
+                term_totals(cumulative_units, cumulative_points),
+                cumulative_units,
+                cumulative_points,
+                true,
+                None,
+            )
+        } else if let Some(tr) = transcript {
+            let final_gpa = tr.summary.final_gpa.filter(|v| v.is_finite() && *v >= 0.0);
+            let completed_units = tr
+                .summary
+                .completed_units
+                .filter(|v| v.is_finite() && *v >= 0.0);
+            match (final_gpa, completed_units) {
+                (Some(gpa), Some(units)) if units > 0.0 => {
+                    // Summary-only fallback: preserve the baseline points
+                    // instead of dropping them (gpa * completed units).
+                    (
+                        Some(gpa),
+                        units,
+                        gpa * units,
+                        true,
+                        None,
+                    )
+                }
+                (Some(gpa), Some(units)) if units == 0.0 && gpa.abs() < 1e-9 => {
+                    (Some(0.0), 0.0, 0.0, true, None)
+                }
+                (Some(gpa), _) => (
+                    Some(gpa),
+                    completed_units.unwrap_or(0.0),
+                    0.0,
+                    false,
+                    Some(
+                        "تعذّر حساب المعدل التراكمي المتوقع لعدم توفر الوحدات المكتملة في كشف الدرجات."
+                            .into(),
+                    ),
+                ),
+                (None, Some(units)) => (
+                    None,
+                    units,
+                    0.0,
+                    false,
+                    Some(
+                        "تعذّر حساب المعدل التراكمي المتوقع لعدم توفر المعدل التراكمي في كشف الدرجات."
+                            .into(),
+                    ),
+                ),
+                (None, None) => (
+                    None,
+                    0.0,
+                    0.0,
+                    false,
+                    Some(
+                        "تعذّر حساب المعدل التراكمي المتوقع لعدم توفر بيانات المعدل والوحدات في كشف الدرجات."
+                            .into(),
+                    ),
+                ),
+            }
+        } else {
+            (
+                None,
+                0.0,
+                0.0,
+                false,
+                Some("تعذّر حساب المعدل التراكمي المتوقع لعدم توفر بيانات كشف الدرجات.".into()),
+            )
+        };
 
     let grade_scale: Vec<GradeOption> = if scale_map.len() >= 2 {
         let mut v: Vec<GradeOption> = scale_map.into_values().collect();
@@ -676,6 +741,8 @@ pub fn gpa_overview(transcript: Option<&Transcript>, courses: Option<&CoursesPag
         cumulative_gpa,
         cumulative_points: final_points,
         cumulative_units: final_units,
+        cumulative_available,
+        cumulative_note,
         current_courses,
         grade_scale,
     }
@@ -712,6 +779,18 @@ pub fn gpa_simulate(
         }
     }
     let term_gpa = term_totals(term_units, term_points);
+    if !overview.cumulative_available {
+        return Ok(GpaSimulation {
+            term_gpa,
+            cumulative_gpa: None,
+            term_units,
+            term_points: round2(term_points),
+            projected_units: 0.0,
+            projected_points: 0.0,
+            cumulative_available: false,
+            cumulative_note: overview.cumulative_note.clone(),
+        });
+    }
     let projected_units = overview.cumulative_units + term_units;
     let projected_points = overview.cumulative_points + term_points;
     let cumulative_gpa = if projected_units > 0.0 {
@@ -726,6 +805,8 @@ pub fn gpa_simulate(
         term_points: round2(term_points),
         projected_units,
         projected_points: round2(projected_points),
+        cumulative_available: true,
+        cumulative_note: None,
     })
 }
 
@@ -1102,11 +1183,15 @@ mod tests {
             }],
         )
         .unwrap();
+        assert!(ov.cumulative_available);
+        assert!(ov.cumulative_note.is_none());
         assert_eq!(sim.term_units, 3.0);
         assert_eq!(sim.term_gpa, Some(4.0));
         // (25 + 12) / (8 + 3) = 3.3636
         assert_eq!(sim.cumulative_gpa, Some(3.36));
         assert_eq!(sim.projected_units, 11.0);
+        assert!(sim.cumulative_available);
+        assert!(sim.cumulative_note.is_none());
 
         // Fractional slider/typed grades (0–100) are accepted.
         let frac = gpa_simulate(
@@ -1167,13 +1252,154 @@ mod tests {
     }
 
     #[test]
+    fn summary_only_transcript_uses_gpa_times_completed_units_baseline() {
+        use crate::models::TranscriptSummary;
+        let tr = Transcript {
+            summary: TranscriptSummary {
+                final_gpa: Some(3.6),
+                completed_units: Some(30.0),
+                ..Default::default()
+            },
+            terms: Vec::new(),
+            ..Default::default()
+        };
+        let page = courses_page(vec![Course {
+            key: "c9".into(),
+            code: "c9".into(),
+            name: "مقرر حالي".into(),
+            units: Some(3),
+            ..Default::default()
+        }]);
+        let ov = gpa_overview(Some(&tr), Some(&page));
+        assert_eq!(ov.cumulative_gpa, Some(3.6));
+        assert_eq!(ov.cumulative_units, 30.0);
+        assert_eq!(ov.cumulative_points, 108.0); // 3.6 * 30
+        assert!(ov.cumulative_available);
+        assert!(ov.cumulative_note.is_none());
+
+        let sim = gpa_simulate(
+            Some(&tr),
+            Some(&page),
+            &[GpaSelection {
+                key: "c9".into(),
+                grade_value: 4.0,
+            }],
+        )
+        .unwrap();
+        assert_eq!(sim.term_gpa, Some(4.0));
+        // (108 + 12) / (30 + 3) = 3.6363 -> 3.64 (baseline points preserved).
+        assert_eq!(sim.projected_units, 33.0);
+        assert_eq!(sim.projected_points, 120.0);
+        assert_eq!(sim.cumulative_gpa, Some(3.64));
+        assert!(sim.cumulative_available);
+        assert!(sim.cumulative_note.is_none());
+
+        // A summary-only transcript that also has terms still uses detailed
+        // per-course rows when available.
+        let detailed = sample_transcript();
+        let ov_detailed = gpa_overview(Some(&detailed), Some(&page));
+        assert!(ov_detailed.cumulative_available);
+        assert_eq!(ov_detailed.cumulative_units, 8.0);
+    }
+
+    #[test]
+    fn summary_only_without_required_baseline_disables_cumulative_simulation() {
+        use crate::models::TranscriptSummary;
+        let page = courses_page(vec![Course {
+            key: "c9".into(),
+            code: "c9".into(),
+            name: "مقرر حالي".into(),
+            units: Some(3),
+            ..Default::default()
+        }]);
+
+        // Completed units missing: GPA alone cannot reconstruct baseline points.
+        let missing_units = Transcript {
+            summary: TranscriptSummary {
+                final_gpa: Some(3.6),
+                completed_units: None,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let ov = gpa_overview(Some(&missing_units), Some(&page));
+        assert!(!ov.cumulative_available);
+        assert!(ov.cumulative_note.is_some());
+        let sim = gpa_simulate(
+            Some(&missing_units),
+            Some(&page),
+            &[GpaSelection {
+                key: "c9".into(),
+                grade_value: 4.0,
+            }],
+        )
+        .unwrap();
+        assert_eq!(sim.term_gpa, Some(4.0));
+        assert!(sim.cumulative_gpa.is_none());
+        assert_eq!(sim.projected_units, 0.0);
+        assert_eq!(sim.projected_points, 0.0);
+        assert!(!sim.cumulative_available);
+        assert!(sim
+            .cumulative_note
+            .as_deref()
+            .unwrap_or("")
+            .contains("الوحدات"));
+
+        // Final GPA missing: cannot project cumulative even with units.
+        let missing_gpa = Transcript {
+            summary: TranscriptSummary {
+                final_gpa: None,
+                completed_units: Some(30.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let ov = gpa_overview(Some(&missing_gpa), Some(&page));
+        assert!(!ov.cumulative_available);
+        let sim = gpa_simulate(
+            Some(&missing_gpa),
+            Some(&page),
+            &[GpaSelection {
+                key: "c9".into(),
+                grade_value: 3.0,
+            }],
+        )
+        .unwrap();
+        assert!(sim.cumulative_gpa.is_none());
+        assert!(!sim.cumulative_available);
+        assert!(sim
+            .cumulative_note
+            .as_deref()
+            .unwrap_or("")
+            .contains("المعدل التراكمي"));
+
+        // Zero completed units with a non-zero final GPA is inconsistent and
+        // must not silently drop the baseline.
+        let inconsistent = Transcript {
+            summary: TranscriptSummary {
+                final_gpa: Some(3.6),
+                completed_units: Some(0.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let ov = gpa_overview(Some(&inconsistent), Some(&page));
+        assert!(!ov.cumulative_available);
+        assert!(ov.cumulative_note.is_some());
+    }
+
+    #[test]
     fn empty_transcript_overview_is_safe() {
         let ov = gpa_overview(None, None);
         assert!(ov.trend.is_empty());
         assert!(ov.current_courses.is_empty());
         assert!(!ov.grade_scale.is_empty());
+        assert!(!ov.cumulative_available);
+        assert!(ov.cumulative_note.is_some());
         let sim = gpa_simulate(None, None, &[]).unwrap();
         assert!(sim.term_gpa.is_none());
         assert!(sim.cumulative_gpa.is_none());
+        assert!(!sim.cumulative_available);
+        assert!(sim.cumulative_note.is_some());
     }
 }

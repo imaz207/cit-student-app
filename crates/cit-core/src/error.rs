@@ -15,6 +15,18 @@ pub enum CoreError {
     #[error("رقم القيد أو كلمة المرور غير صحيحة.")]
     InvalidCredentials,
 
+    #[error("المنظومة في وضع الصيانة حالياً. حاول مرة أخرى لاحقاً.")]
+    PortalMaintenance,
+
+    #[error("المنظومة تطلب تحققاً أمنياً. افتح المنظومة في المتصفح وأكمل التحقق ثم حاول مجدداً.")]
+    PortalSecurityChallenge,
+
+    #[error("استجابة غير متوقعة من المنظومة. حاول مرة أخرى لاحقاً أو حدّث التطبيق.")]
+    UnexpectedPortalResponse,
+
+    #[error("خدمة المنظومة غير متاحة مؤقتاً (رمز {status}). حاول مرة أخرى لاحقاً.")]
+    PortalUnavailable { status: u16 },
+
     #[error("استجابة غير متوقعة من المنظومة (رمز {status}).")]
     Http { status: u16 },
 
@@ -57,6 +69,10 @@ impl CoreError {
             CoreError::Network(_) => "network",
             CoreError::SessionExpired => "session_expired",
             CoreError::InvalidCredentials => "invalid_credentials",
+            CoreError::PortalMaintenance => "portal_maintenance",
+            CoreError::PortalSecurityChallenge => "portal_security_challenge",
+            CoreError::UnexpectedPortalResponse => "portal_unexpected",
+            CoreError::PortalUnavailable { .. } => "portal_unavailable",
             CoreError::Http { .. } => "http",
             CoreError::Parse { .. } => "parse",
             CoreError::Storage(_) => "storage",

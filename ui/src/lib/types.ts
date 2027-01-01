@@ -579,6 +579,8 @@ export interface GpaOverview {
   cumulativeGpa: number | null;
   cumulativePoints: number;
   cumulativeUnits: number;
+  cumulativeAvailable: boolean;
+  cumulativeNote: string | null;
   currentCourses: GpaCourseOption[];
   gradeScale: GradeOption[];
 }
@@ -595,6 +597,8 @@ export interface GpaSimulation {
   termPoints: number;
   projectedUnits: number;
   projectedPoints: number;
+  cumulativeAvailable: boolean;
+  cumulativeNote: string | null;
 }
 
 export interface RemindersSettings {

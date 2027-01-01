@@ -76,8 +76,10 @@ export function mockBootConfig(): {
   };
 }
 
-function err(code: string, message: string): never {
-  throw { code, message };
+function err(code: string, message: string, retryAfterSecs?: number): never {
+  const detail: { code: string; message: string; retryAfterSecs?: number } = { code, message };
+  if (retryAfterSecs != null) detail.retryAfterSecs = retryAfterSecs;
+  throw detail;
 }
 
 // ------------------------------------------------------- 1.2.0 mock state
@@ -86,6 +88,32 @@ let mockThreshold = 25;
 let mockHasPin = mockRequested() && (params().get('pin') === '1' || params().get('lock') === '1');
 let mockLocked = mockRequested() && params().get('lock') === '1';
 let mockPin = '';
+let mockPinFailures = 0;
+let mockPinBlockedUntil = 0;
+
+// Mirrors the backend's free attempts + exponential PIN throttle so the lock
+// screen's retry-after UI can be exercised in mock mode.
+function mockPinCheck(pin: string): void {
+  const now = Date.now();
+  if (mockPinBlockedUntil > now) {
+    const secs = Math.max(1, Math.ceil((mockPinBlockedUntil - now) / 1000));
+    err('pin_throttled', `محاولات كثيرة غير صحيحة. أعد المحاولة بعد ${secs} ثانية.`, secs);
+  }
+  if (!/^\d{4,8}$/.test(pin)) {
+    err('invalid_pin', 'رمز PIN غير صحيح.');
+  }
+  if (mockPin !== '' && pin !== mockPin) {
+    mockPinFailures += 1;
+    if (mockPinFailures > 3) {
+      const delay = Math.min(2 * 2 ** (mockPinFailures - 4), 300);
+      mockPinBlockedUntil = now + delay * 1000;
+      err('pin_throttled', `محاولات كثيرة غير صحيحة. أعد المحاولة بعد ${delay} ثانية.`, delay);
+    }
+    err('invalid_pin', 'رمز PIN غير صحيح.');
+  }
+  mockPinFailures = 0;
+  mockPinBlockedUntil = 0;
+}
 let mockReminders: RemindersSettings = {
   enabled: false,
   lectures: true,
@@ -297,6 +325,8 @@ function mockGpa(): GpaOverview {
     cumulativeGpa: 7.5,
     cumulativePoints: 180,
     cumulativeUnits: 24,
+    cumulativeAvailable: true,
+    cumulativeNote: null,
     currentCourses: (page?.courses ?? []).map((c) => ({
       key: c.key,
       code: c.code,
@@ -331,6 +361,8 @@ function mockSimulate(selections: GpaSelection[]): GpaSimulation {
     termPoints,
     projectedUnits,
     projectedPoints,
+    cumulativeAvailable: true,
+    cumulativeNote: null,
   };
 }
 
@@ -516,28 +548,30 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown>):
       if (!/^\d{4,8}$/.test(pin)) {
         return result(err('invalid_pin', 'رمز PIN يجب أن يتكوّن من 4 إلى 8 أرقام.'));
       }
-      if (mockHasPin && current !== mockPin && mockPin !== '') {
-        return result(err('wrong_pin', 'الرمز الحالي غير صحيح.'));
+      if (mockHasPin && current != null && current !== mockPin && mockPin !== '') {
+        mockPinCheck(current);
       }
       mockPin = pin;
       mockHasPin = true;
+      mockPinFailures = 0;
+      mockPinBlockedUntil = 0;
       return result(mockSecurity());
     }
     case 'security_clear_pin': {
       const pin = String(args.pin ?? '');
       if (mockHasPin && pin !== mockPin && mockPin !== '') {
-        return result(err('wrong_pin', 'رمز PIN غير صحيح.'));
+        mockPinCheck(pin);
       }
       mockHasPin = false;
       mockPin = '';
       mockLocked = false;
+      mockPinFailures = 0;
+      mockPinBlockedUntil = 0;
       return result(mockSecurity());
     }
     case 'security_verify_pin': {
       const pin = String(args.pin ?? '');
-      if (!/^\d{4,8}$/.test(pin) || (mockPin !== '' && pin !== mockPin)) {
-        return result(err('wrong_pin', 'رمز PIN غير صحيح.'));
-      }
+      mockPinCheck(pin);
       mockLocked = false;
       return result(mockSecurity());
     }

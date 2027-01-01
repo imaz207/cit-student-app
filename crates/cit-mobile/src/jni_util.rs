@@ -52,7 +52,11 @@ pub fn cache_context(env: &mut JNIEnv, context: &JObject) -> Result<(), jni::err
 /// called from the Activity process (plugin/Android app setup), never from a
 /// cold background process where `ndk_context` is not initialised.
 pub fn cache_ndk_context() -> Result<(), CoreError> {
-    let android_context = ndk_context::android_context();
+    // `ndk_context::android_context()` panics when called before the Activity
+    // initialises it; isolate that panic so a plugin/setup call stays safe.
+    let android_context =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(ndk_context::android_context))
+            .map_err(|_| CoreError::secret("Android context is not ready"))?;
     let vm_ptr = android_context.vm();
     let context_ptr = android_context.context();
     if vm_ptr.is_null() || context_ptr.is_null() {

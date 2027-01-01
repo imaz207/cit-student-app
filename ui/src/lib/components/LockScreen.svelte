@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { app } from '../stores/app.svelte';
   import Icon from './Icon.svelte';
 
@@ -7,12 +7,36 @@
   let error = $state<string | null>(null);
   let busy = $state(false);
   let shake = $state(false);
+  let retryAfter = $state(0);
   let inputEl = $state<HTMLInputElement | null>(null);
+  let cooldownTimer: ReturnType<typeof setInterval> | null = null;
 
   const MAX = 8;
 
+  function blocked(): boolean {
+    return busy || retryAfter > 0;
+  }
+
+  function startCooldown(secs: number): void {
+    if (cooldownTimer) clearInterval(cooldownTimer);
+    retryAfter = Math.max(1, Math.ceil(secs));
+    pin = '';
+    cooldownTimer = setInterval(() => {
+      retryAfter = Math.max(0, retryAfter - 1);
+      if (retryAfter === 0) {
+        if (cooldownTimer) clearInterval(cooldownTimer);
+        cooldownTimer = null;
+        void tick().then(() => inputEl?.focus());
+      }
+    }, 1000);
+  }
+
+  onDestroy(() => {
+    if (cooldownTimer) clearInterval(cooldownTimer);
+  });
+
   function press(digit: string): void {
-    if (busy) return;
+    if (blocked()) return;
     error = null;
     if (pin.length >= MAX) return;
     pin += digit;
@@ -20,37 +44,43 @@
   }
 
   function backspace(): void {
-    if (busy) return;
+    if (blocked()) return;
     error = null;
     pin = pin.slice(0, -1);
   }
 
   function clear(): void {
-    if (busy) return;
+    if (blocked()) return;
     pin = '';
     error = null;
   }
 
   async function submit(): Promise<void> {
-    if (busy) return;
+    if (blocked()) return;
     if (pin.length < 4) {
       error = 'أدخل رمزاً من 4 إلى 8 أرقام.';
       return;
     }
     busy = true;
     error = null;
-    const ok = await app.verifyPin(pin);
+    const result = await app.verifyPin(pin);
     busy = false;
-    if (!ok) {
-      error = 'رمز PIN غير صحيح. حاول مرة أخرى.';
+    if (!result.ok) {
       pin = '';
       shake = true;
       window.setTimeout(() => (shake = false), 420);
-      void tick().then(() => inputEl?.focus());
+      if (result.throttled && result.retryAfterSecs) {
+        error = null;
+        startCooldown(result.retryAfterSecs);
+      } else {
+        error = result.message || 'رمز PIN غير صحيح. حاول مرة أخرى.';
+        void tick().then(() => inputEl?.focus());
+      }
     }
   }
 
   function onInput(e: Event): void {
+    if (blocked()) return;
     const target = e.target as HTMLInputElement;
     const digits = target.value.replace(/\D/g, '').slice(0, MAX);
     pin = digits;
@@ -101,26 +131,30 @@
         oninput={onInput}
         onkeydown={onKeydown}
         aria-label="رمز PIN"
-        disabled={busy}
+        disabled={blocked()}
       />
-      {#if error}
+      {#if retryAfter > 0}
+        <div class="lock-error" role="status">
+          <Icon name="alert" size={14} /> أعد المحاولة بعد {retryAfter} ثانية.
+        </div>
+      {:else if error}
         <div class="lock-error" role="alert"><Icon name="alert" size={14} /> {error}</div>
       {/if}
     </form>
 
     <div class="keypad" role="group" aria-label="لوحة الأرقام">
       {#each ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as d (d)}
-        <button type="button" class="key" onclick={() => press(d)} disabled={busy}>{d}</button>
+        <button type="button" class="key" onclick={() => press(d)} disabled={blocked()}>{d}</button>
       {/each}
-      <button type="button" class="key key-soft" onclick={clear} disabled={busy || pin.length === 0} aria-label="مسح">
+      <button type="button" class="key key-soft" onclick={clear} disabled={blocked() || pin.length === 0} aria-label="مسح">
         مسح
       </button>
-      <button type="button" class="key" onclick={() => press('0')} disabled={busy}>0</button>
+      <button type="button" class="key" onclick={() => press('0')} disabled={blocked()}>0</button>
       <button
         type="button"
         class="key key-soft"
         onclick={backspace}
-        disabled={busy || pin.length === 0}
+        disabled={blocked() || pin.length === 0}
         aria-label="حذف"
       >
         <Icon name="chevron-left" size={18} />
@@ -131,9 +165,11 @@
       type="button"
       class="btn btn-primary lock-submit"
       onclick={submit}
-      disabled={busy || pin.length < 4}
+      disabled={blocked() || pin.length < 4}
     >
-      {#if busy}
+      {#if retryAfter > 0}
+        أعد المحاولة بعد {retryAfter} ثانية
+      {:else if busy}
         <span class="spinner spinner-sm"></span>
         جارٍ التحقق…
       {:else}

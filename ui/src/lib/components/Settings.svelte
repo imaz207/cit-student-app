@@ -408,24 +408,18 @@
     try {
       const check = await api.assistantTestConnection(snap(), key || null);
       if (check.ok) {
-        let keyNote = '';
-        if (key) {
-          try {
-            keyExists = await api.assistantSaveApiKey(draft.providerId, key);
-            keyInput = '';
-            showKey = false;
-            keyNote = ' وحُفظ المفتاح.';
-          } catch (e) {
-            keyNote = ` لكن تعذّر حفظ المفتاح: ${toApiError(e).message}`;
-          }
+        // Update only the local draft: testing must not persist the API key,
+        // settings or model list. The user saves explicitly.
+        if (check.models.length > 0) {
+          draft.models = [...check.models];
+          if (!draft.model.trim()) draft.model = check.models[0];
         }
-        await reloadFromBackend();
         const base = check.message || 'تم الاتصال بالمزوّد بنجاح.';
         const modelsNote =
           check.models.length > 0 ? ` تم العثور على ${check.models.length} موديل.` : '';
         testState = {
           ok: true,
-          message: `${base}${keyNote}${modelsNote}`,
+          message: `${base}${modelsNote} احفظ الإعدادات والمفتاح لتثبيت التغييرات.`,
           modelsCount: check.models.length,
         };
         app.toast('success', 'تم الاتصال بالمزوّد بنجاح.');
@@ -461,12 +455,15 @@
     listing = true;
     try {
       const models = await api.assistantListModels(snap(), key || null);
-      await reloadFromBackend();
+      // Update the draft in place; fetching models must not save settings or
+      // discard unsaved edits.
+      draft.models = [...models];
+      if (models.length > 0 && !draft.model.trim()) draft.model = models[0];
       modelMessage = {
         ok: true,
         text:
           models.length > 0
-            ? `تم جلب ${models.length} موديل من المزوّد. اختر واحداً من حقل الموديل.`
+            ? `تم جلب ${models.length} موديل من المزوّد. اختر واحداً من حقل الموديل ثم احفظ الإعدادات.`
             : 'لم يُرجع المزوّد أي موديلات؛ اكتب اسم الموديل يدوياً.',
       };
     } catch (e) {
@@ -1749,8 +1746,8 @@
           {/if}
           <p class="hint">
             يُحفظ المفتاح مشفّراً في {app.isAndroid ? 'Android Keystore' : 'Windows Credential Manager'}
-            ولا يظهر مرة أخرى بعد الحفظ. يُحفظ المفتاح تلقائياً عند نجاح اختبار الاتصال، ولا يُرسل إلا
-            إلى عنوان الخدمة أعلاه.
+            ولا يظهر مرة أخرى بعد الحفظ، ولا يُحفظ تلقائياً عند اختبار الاتصال أو جلب الموديلات — اضغط
+            «حفظ المفتاح» لتثبيته. لا يُرسل المفتاح إلا إلى عنوان الخدمة أعلاه.
           </p>
         </div>
       </div>

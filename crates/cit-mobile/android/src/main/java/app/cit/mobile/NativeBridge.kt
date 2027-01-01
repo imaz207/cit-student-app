@@ -33,7 +33,8 @@ internal object NativeBridge {
     /**
      * Opens the SQLite database, runs the optional background portal sync and
      * reminder checks, and returns a JSON document:
-     * `{ "enabled": Boolean, "notifications": [...], "schedule": [...] }`.
+     * `{ "enabled": Boolean, "notifications": [...], "schedule": [...], "retry": Boolean }`.
+     * `retry` is true when a sync failed or a persisted backoff retry is pending.
      *
      * `context` lets Rust use the application context even in a cold process
      * (WorkManager after reboot) where Tauri's ndk_context is not initialised.

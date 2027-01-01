@@ -25,25 +25,58 @@ pub const MAX_USER_MESSAGE_CHARS: usize = 8_000;
 /// Max characters kept for a conversation title.
 pub const MAX_CONVERSATION_TITLE_CHARS: usize = 120;
 const MAX_PROVIDER_ID_CHARS: usize = 64;
-const MAX_BASE_URL_CHARS: usize = 500;
 const MAX_MODEL_ID_CHARS: usize = 200;
+const MAX_MODELS_COUNT: usize = 500;
+const MAX_CUSTOM_INSTRUCTIONS_CHARS: usize = 2000;
+const MAX_API_KEY_BYTES: usize = 4096;
 
-/// Sanitize a provider id so it is safe to embed in a secret-store key name.
-fn clean_provider_id(raw: &str) -> String {
-    raw.trim()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
-        .take(MAX_PROVIDER_ID_CHARS)
-        .collect()
+/// Validate a provider id instead of silently rewriting it. Trims surrounding
+/// whitespace but rejects empty, overlong or unsafe ids.
+fn validate_provider_id(raw: &str) -> Result<String, AiError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AiError::InvalidConfig("اختر مزوّد المساعد أولاً.".into()));
+    }
+    if trimmed.chars().count() > MAX_PROVIDER_ID_CHARS
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+    {
+        return Err(AiError::InvalidConfig("معرّف المزوّد غير صالح.".into()));
+    }
+    Ok(trimmed.to_string())
 }
 
 fn provider_id_for_key(raw: &str) -> Result<String, AiError> {
-    let trimmed = raw.trim();
-    let cleaned = clean_provider_id(trimmed);
-    if trimmed.is_empty() || cleaned != trimmed {
-        return Err(AiError::InvalidConfig("معرّف المزوّد غير صالح.".into()));
+    validate_provider_id(raw)
+}
+
+/// Validate a model id: no control characters or whitespace, bounded length.
+fn validate_model_id(raw: &str) -> Result<String, AiError> {
+    let model = raw.trim();
+    if model.is_empty() {
+        return Err(AiError::InvalidConfig("اختر أو أدخل اسم الموديل.".into()));
     }
-    Ok(cleaned)
+    if model.chars().count() > MAX_MODEL_ID_CHARS
+        || model.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(AiError::InvalidConfig("اسم الموديل غير صالح.".into()));
+    }
+    Ok(model.to_string())
+}
+
+/// Validate a non-empty API key for use with a provider request.
+fn validate_api_key_value(raw: &str) -> Result<String, AiError> {
+    let key = raw.trim();
+    if key.is_empty() {
+        return Err(AiError::InvalidConfig("أدخل مفتاح API أولاً.".into()));
+    }
+    if key.len() > MAX_API_KEY_BYTES || key.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(AiError::InvalidConfig(
+            "مفتاح API غير صالح. الصق المفتاح كما هو دون مسافات أو أسطر إضافية.".into(),
+        ));
+    }
+    Ok(key.to_string())
 }
 
 fn clean_title(raw: &str, fallback: &str) -> String {
@@ -119,50 +152,60 @@ impl AssistantService {
         settings
     }
 
-    fn sanitize(settings: &mut AiSettings) {
-        settings.provider_id = clean_provider_id(&settings.provider_id);
+    pub fn save_settings(&self, settings: &AiSettings) -> Result<AiSettings, AiError> {
+        let mut clean = settings.clone();
+        clean.provider_id = validate_provider_id(&settings.provider_id)?;
+
         let raw_url = settings.base_url.trim();
-        let url = if raw_url.ends_with("://") {
-            raw_url.to_string()
+        let url = if raw_url.is_empty() {
+            crate::settings::preset(&clean.provider_id)
+                .map(|p| p.default_base_url)
+                .filter(|u| !u.trim().is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    AiError::InvalidConfig("أدخل عنوان خدمة المزوّد (Base URL).".into())
+                })?
         } else {
-            raw_url.trim_end_matches('/').to_string()
+            raw_url.to_string()
         };
-        settings.base_url = url.chars().take(MAX_BASE_URL_CHARS).collect();
-        settings.model = settings
-            .model
-            .trim()
-            .chars()
-            .take(MAX_MODEL_ID_CHARS)
-            .collect();
-        settings.custom_instructions = settings
+        clean.base_url = normalize_base_url(&url)?;
+
+        let raw_model = settings.model.trim();
+        let model = if raw_model.is_empty() {
+            crate::settings::preset(&clean.provider_id)
+                .map(|p| p.default_model)
+                .filter(|m| !m.trim().is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| AiError::InvalidConfig("اختر أو أدخل اسم الموديل.".into()))?
+        } else {
+            raw_model.to_string()
+        };
+        clean.model = validate_model_id(&model)?;
+
+        // Long free-form instructions and cached model lists are bounded
+        // rather than rejected.
+        clean.custom_instructions = settings
             .custom_instructions
             .trim()
             .chars()
-            .take(2000)
+            .take(MAX_CUSTOM_INSTRUCTIONS_CHARS)
             .collect();
-        let mut models: Vec<String> = settings
-            .models
-            .iter()
-            .map(|m| {
-                m.trim()
-                    .chars()
-                    .take(MAX_MODEL_ID_CHARS)
-                    .collect::<String>()
-            })
-            .filter(|m| !m.is_empty())
-            .collect();
+        let mut models = Vec::new();
+        for model in &settings.models {
+            let trimmed = model.trim();
+            if trimmed.is_empty()
+                || trimmed.chars().count() > MAX_MODEL_ID_CHARS
+                || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
+                continue;
+            }
+            models.push(trimmed.to_string());
+        }
         models.sort();
         models.dedup();
-        models.truncate(500);
-        settings.models = models;
-    }
+        models.truncate(MAX_MODELS_COUNT);
+        clean.models = models;
 
-    pub fn save_settings(&self, settings: &AiSettings) -> Result<AiSettings, AiError> {
-        let mut clean = settings.clone();
-        Self::sanitize(&mut clean);
-        if clean.provider_id.is_empty() {
-            return Err(AiError::InvalidConfig("اختر مزوّد المساعد أولاً.".into()));
-        }
         self.store
             .set_setting_json(SETTINGS_KEY, &clean)
             .map_err(AiError::from)?;
@@ -197,7 +240,8 @@ impl AssistantService {
         if trimmed.is_empty() {
             self.secrets.delete(&key)?;
         } else {
-            self.secrets.set(&key, trimmed)?;
+            let valid = validate_api_key_value(trimmed)?;
+            self.secrets.set(&key, &valid)?;
         }
         Ok(())
     }
@@ -210,73 +254,68 @@ impl AssistantService {
 
     fn resolve_key(
         &self,
-        settings: &AiSettings,
+        provider_id: &str,
         key_override: Option<&str>,
     ) -> Result<String, AiError> {
         if let Some(k) = key_override.map(str::trim).filter(|k| !k.is_empty()) {
-            return Ok(k.to_string());
+            return validate_api_key_value(k);
         }
-        match self.api_key(&settings.provider_id)? {
-            Some(k) if !k.trim().is_empty() => Ok(k),
+        match self.api_key(provider_id)? {
+            Some(k) if !k.trim().is_empty() => validate_api_key_value(&k),
             _ => Err(AiError::NotConfigured),
         }
     }
 
     /// Build a provider client from settings + (optional) key override.
+    /// Validates the provider id, base URL and API key before any request.
     pub fn client(
         &self,
         settings: &AiSettings,
         key_override: Option<&str>,
     ) -> Result<AiClient, AiError> {
-        let key = self.resolve_key(settings, key_override)?;
-        AiClient::new(&settings.base_url, &key)
+        let provider_id = validate_provider_id(&settings.provider_id)?;
+        let base_url = normalize_base_url(&settings.base_url)?;
+        let key = self.resolve_key(&provider_id, key_override)?;
+        AiClient::new(&base_url, &key)
     }
 
-    /// Verify the base URL + API key (and optionally the model). Caches the
-    /// model list and auto-selects the first model when none is set.
+    /// Verify the base URL + API key (and optionally the model). Never
+    /// persists settings or fetched models: only explicit saves mutate stored
+    /// settings.
     pub async fn test_connection(
         &self,
         settings: &AiSettings,
         key_override: Option<&str>,
     ) -> Result<ConnectionCheck, AiError> {
-        if clean_provider_id(&settings.provider_id).is_empty() {
-            return Err(AiError::InvalidConfig("اختر مزوّد المساعد أولاً.".into()));
-        }
-        if settings.base_url.trim().is_empty() {
-            return Err(AiError::InvalidConfig(
-                "أدخل عنوان خدمة المزوّد (Base URL).".into(),
-            ));
-        }
-        let client = self.client(settings, key_override)?;
-        let check = client.check(&settings.model).await?;
-        if check.ok {
-            let mut saved = settings.clone();
-            if !check.models.is_empty() {
-                saved.models = check.models.clone();
-            }
-            if saved.model.trim().is_empty() && !saved.models.is_empty() {
-                saved.model = saved.models[0].clone();
-            }
-            let _ = self.save_settings(&saved);
-        }
-        Ok(check)
+        let provider_id = validate_provider_id(&settings.provider_id)?;
+        let base_url = normalize_base_url(&settings.base_url)?;
+        let model = if settings.model.trim().is_empty() {
+            String::new()
+        } else {
+            validate_model_id(&settings.model)?
+        };
+        let mut effective = settings.clone();
+        effective.provider_id = provider_id;
+        effective.base_url = base_url;
+        effective.model = model;
+        let client = self.client(&effective, key_override)?;
+        client.check(&effective.model).await
     }
 
-    /// Fetch the provider's model list and cache it in settings.
+    /// Fetch the provider's model list. Never persists the returned list or
+    /// settings; the UI updates its draft and the user saves explicitly.
     pub async fn list_models(
         &self,
         settings: &AiSettings,
         key_override: Option<&str>,
     ) -> Result<Vec<String>, AiError> {
-        if clean_provider_id(&settings.provider_id).is_empty() {
-            return Err(AiError::InvalidConfig("اختر مزوّد المساعد أولاً.".into()));
-        }
-        let client = self.client(settings, key_override)?;
-        let models = client.list_models().await?;
-        let mut saved = settings.clone();
-        saved.models = models.clone();
-        let _ = self.save_settings(&saved);
-        Ok(models)
+        let provider_id = validate_provider_id(&settings.provider_id)?;
+        let base_url = normalize_base_url(&settings.base_url)?;
+        let mut effective = settings.clone();
+        effective.provider_id = provider_id;
+        effective.base_url = base_url;
+        let client = self.client(&effective, key_override)?;
+        client.list_models().await
     }
 
     /// Convert a relative or absolute base URL into a canonical form for
@@ -346,9 +385,15 @@ impl AssistantService {
         }
 
         let settings = self.settings();
-        if clean_provider_id(&settings.provider_id).is_empty() {
+        if settings.provider_id.trim().is_empty() {
             let _ = tx.send(error_event(&AiError::InvalidConfig(
                 "اختر مزوّد المساعد من الإعدادات أولاً.".into(),
+            )));
+            return;
+        }
+        if validate_provider_id(&settings.provider_id).is_err() {
+            let _ = tx.send(error_event(&AiError::InvalidConfig(
+                "معرّف المزوّد غير صالح.".into(),
             )));
             return;
         }
@@ -361,6 +406,12 @@ impl AssistantService {
         if settings.model.trim().is_empty() {
             let _ = tx.send(error_event(&AiError::InvalidConfig(
                 "اختر أو أدخل اسم الموديل في إعدادات المساعد.".into(),
+            )));
+            return;
+        }
+        if validate_model_id(&settings.model).is_err() {
+            let _ = tx.send(error_event(&AiError::InvalidConfig(
+                "اسم الموديل غير صالح.".into(),
             )));
             return;
         }

@@ -131,6 +131,26 @@ fn export_stem(section: &str, term: &str, now: chrono::DateTime<chrono::Local>) 
     ))
 }
 
+/// URL shared by the hidden print window; every query value is properly
+/// percent-encoded so special characters cannot inject extra parameters.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+fn print_document_url(section: &str, token: &str, theme: &str) -> String {
+    let enc = |value: &str| -> String {
+        url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+    };
+    format!(
+        "index.html?print={}&token={}&theme={}",
+        enc(section),
+        enc(token),
+        enc(theme)
+    )
+}
+
+/// Shared lock guard for every PDF export/print/open/share action.
+fn ensure_pdf_unlocked(state: &AppState) -> Result<(), AppError> {
+    crate::commands::ensure_unlocked(state)
+}
+
 #[cfg(not(target_os = "android"))]
 fn clear_print_slot(state: &AppState, token: &str) {
     let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
@@ -149,6 +169,20 @@ pub async fn print_ready(
     state: tauri::State<'_, AppState>,
     token: String,
 ) -> Result<Option<PdfResult>, AppError> {
+    if let Err(err) = ensure_pdf_unlocked(&state) {
+        // Discard any pending document while locked so it cannot be rendered
+        // or left blocking a later export.
+        let pending = {
+            let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
+            slot.take()
+        };
+        if let Some(pending) = pending {
+            if let Some(target) = pending.target {
+                let _ = std::fs::remove_file(&target.path);
+            }
+        }
+        return Err(err);
+    }
     #[cfg(target_os = "android")]
     {
         use cit_mobile::CitMobileExt;
@@ -215,12 +249,7 @@ pub async fn begin_export_pdf(
     #[cfg(target_os = "android")]
     {
         let _ = theme;
-        if state.is_locked() {
-            return Err(AppError::new(
-                "locked",
-                "التطبيق مقفل. أدخل رمز القفل للمتابعة.",
-            ));
-        }
+        ensure_pdf_unlocked(&state)?;
         if !PRINTABLE_SECTIONS.contains(&section.as_str()) {
             return Err(AppError::new(
                 "invalid_input",
@@ -320,12 +349,7 @@ pub async fn export_pdf_inner(
 ) -> Result<PdfResult, AppError> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-    if state.is_locked() {
-        return Err(AppError::new(
-            "locked",
-            "التطبيق مقفل. أدخل رمز القفل للمتابعة.",
-        ));
-    }
+    ensure_pdf_unlocked(state)?;
     if !PRINTABLE_SECTIONS.contains(&section.as_str()) {
         return Err(AppError::new(
             "invalid_input",
@@ -357,10 +381,7 @@ pub async fn export_pdf_inner(
         Some("dark") => "dark",
         _ => "light",
     };
-    let url = format!(
-        "index.html?print={}&token={}&theme={}",
-        section, token, theme_param
-    );
+    let url = print_document_url(&section, &token, theme_param);
     let window = match WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
         .title("CIT Student PDF")
         .inner_size(1000.0, 1400.0)
@@ -475,7 +496,12 @@ fn validated_export_path(app: &AppHandle, path: &str) -> Result<PathBuf, AppErro
 /// Open an exported PDF/ICS file (only files inside our exports folder are
 /// allowed). Android opens PDFs in the in-app preview activity.
 #[tauri::command]
-pub async fn open_exported_file(app: AppHandle, path: String) -> Result<(), AppError> {
+pub async fn open_exported_file(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<(), AppError> {
+    ensure_pdf_unlocked(&state)?;
     let canonical = validated_export_path(&app, &path)?;
     #[cfg(windows)]
     {
@@ -507,7 +533,12 @@ pub async fn open_exported_file(app: AppHandle, path: String) -> Result<(), AppE
 
 /// Share an exported PDF/ICS file with another app (Android share sheet).
 #[tauri::command]
-pub async fn share_exported_file(app: AppHandle, path: String) -> Result<(), AppError> {
+pub async fn share_exported_file(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<(), AppError> {
+    ensure_pdf_unlocked(&state)?;
     let canonical = validated_export_path(&app, &path)?;
     #[cfg(target_os = "android")]
     {
@@ -611,6 +642,56 @@ pub fn print_webview_to_pdf(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cit_ai::AssistantService;
+    use cit_core::announcements::AnnouncementService;
+    use cit_core::secrets::MemorySecretStore;
+    use cit_core::store::Store;
+    use cit_core::CitService;
+    use std::collections::HashMap;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
+    fn test_state(locked: bool) -> AppState {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let secrets: Arc<dyn cit_core::secrets::SecretStore> = Arc::new(MemorySecretStore::new());
+        let announcements = Arc::new(AnnouncementService::new(store.clone()).unwrap());
+        AppState {
+            cit: Arc::new(CitService::new(store.clone(), secrets.clone())),
+            assistant: Arc::new(AssistantService::new(store, secrets)),
+            announcements,
+            locked: AtomicBool::new(locked),
+            pin_throttle: crate::security::PinThrottle::new(),
+            active_turn: Mutex::new(None),
+            print_ready: Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn print_document_url_encodes_all_query_parameters() {
+        let url = print_document_url("كشف&x=1#y", "tok en+&=", "light");
+        assert!(url.starts_with("index.html?print="));
+        assert!(!url.contains("&x="));
+        let parsed = url::Url::parse(&format!("https://app.local/{url}")).unwrap();
+        let pairs: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+        assert_eq!(pairs.get("print").map(String::as_str), Some("كشف&x=1#y"));
+        assert_eq!(pairs.get("token").map(String::as_str), Some("tok en+&="));
+        assert_eq!(pairs.get("theme").map(String::as_str), Some("light"));
+        // Exactly the three expected parameters are present.
+        assert_eq!(pairs.len(), 3);
+    }
+
+    #[test]
+    fn pdf_actions_are_blocked_while_locked() {
+        let locked = test_state(true);
+        let err = ensure_pdf_unlocked(&locked).unwrap_err();
+        assert_eq!(err.code, "locked");
+        // Repeating the guard for every action (export/begin/print/open/share)
+        // remains blocked and never returns an unlocked result.
+        assert!(ensure_pdf_unlocked(&locked).is_err());
+        assert!(ensure_pdf_unlocked(&locked).is_err());
+        let unlocked = test_state(false);
+        assert!(ensure_pdf_unlocked(&unlocked).is_ok());
+    }
 
     #[test]
     fn file_names_are_sanitized_and_unique() {

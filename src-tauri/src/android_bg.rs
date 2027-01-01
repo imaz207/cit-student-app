@@ -12,7 +12,6 @@
 //! course details.
 
 use std::collections::HashMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, OnceLock};
 
 use chrono::Local;
@@ -27,7 +26,8 @@ use cit_core::secrets::SecretStore;
 use cit_core::store::Store;
 use cit_core::CitService;
 
-use crate::reminders::{self, CHANGE_MESSAGES, LAST_SYNC_KEY};
+use crate::panic_guard::guard_panic;
+use crate::reminders::{self, CHANGE_MESSAGES};
 use crate::schedule::{
     compute_schedule, stable_id, NotificationPayload, ScheduledReminder, CHANNEL_UPDATES,
 };
@@ -62,6 +62,8 @@ struct BackgroundResult {
     enabled: bool,
     notifications: Vec<NotificationPayload>,
     schedule: Vec<ScheduledReminder>,
+    /// Ask WorkManager to retry (still gated by the persisted backoff state).
+    retry: bool,
 }
 
 fn disabled_result() -> String {
@@ -69,6 +71,7 @@ fn disabled_result() -> String {
         enabled: false,
         notifications: Vec::new(),
         schedule: Vec::new(),
+        retry: false,
     })
     .unwrap_or_else(|_| "{}".to_string())
 }
@@ -101,95 +104,114 @@ fn run_background_sync_inner(online: bool) -> Result<String, String> {
     let announcements = AnnouncementService::new(store.clone()).map_err(|e| e.to_string())?;
 
     let now = cit_core::now_unix();
-    let last_sync = store
-        .meta_get(LAST_SYNC_KEY)
-        .ok()
-        .flatten()
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(0);
-    let baseline_missing = store
-        .meta_get(reminders::BASELINE_ANNOUNCEMENT_KEY)
-        .ok()
-        .flatten()
-        .is_none()
-        || store
-            .meta_get(reminders::BASELINE_SECTIONS_KEY)
-            .ok()
-            .flatten()
-            .is_none();
-    let due = online
-        && (baseline_missing || now.saturating_sub(last_sync) >= reminders::SYNC_INTERVAL_SECS);
+    let due = online && reminders::sync_due(&store, now);
+    let mut retry = false;
 
     if due {
+        reminders::note_sync_attempt(&store, now);
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
 
-        // ---- portal sync + generic change notifications
-        let baseline_raw = store
-            .meta_get(reminders::BASELINE_SECTIONS_KEY)
-            .ok()
-            .flatten();
-        rt.block_on(async {
-            let _guard = crate::state::sync_lock().lock().await;
-            let _ = cit.sync_last(None).await;
-        });
-        let after = reminders::section_hashes(&store);
-        if settings.changes {
-            if let Some(before) = baseline_raw
-                .as_deref()
-                .and_then(|s| serde_json::from_str::<HashMap<String, String>>(s).ok())
-            {
-                for (section, title, body) in CHANGE_MESSAGES {
-                    if let (Some(old), Some(new)) = (before.get(section), after.get(section)) {
-                        if old != new {
-                            notifications.push(NotificationPayload {
-                                id: stable_id(&format!("change:{section}:{now}")),
-                                channel: CHANNEL_UPDATES,
-                                title: title.to_string(),
-                                body: body.to_string(),
-                            });
+        let mut cycle_ok = false;
+        if let Some(account_id) = reminders::active_account_id(&store) {
+            // ---- portal sync + generic change notifications
+            let baseline_raw = store
+                .meta_get(&reminders::sections_baseline_key(&account_id))
+                .ok()
+                .flatten();
+            let portal_result = rt.block_on(async {
+                let _guard = crate::state::sync_lock().lock().await;
+                cit.sync_last(None).await
+            });
+            let portal_ok = reminders::portal_sync_succeeded(&portal_result);
+            if portal_ok {
+                let after = reminders::section_hashes(&store, &account_id);
+                if settings.changes {
+                    if let Some(before) = baseline_raw
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str::<HashMap<String, String>>(s).ok())
+                    {
+                        for (section, title, body) in CHANGE_MESSAGES {
+                            if let (Some(old), Some(new)) =
+                                (before.get(section), after.get(section))
+                            {
+                                if old != new {
+                                    notifications.push(NotificationPayload {
+                                        id: stable_id(&format!("change:{section}:{now}")),
+                                        channel: CHANNEL_UPDATES,
+                                        title: title.to_string(),
+                                        body: body.to_string(),
+                                    });
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
-        if let Ok(json) = serde_json::to_string(&after) {
-            let _ = store.meta_set(reminders::BASELINE_SECTIONS_KEY, &json);
-        }
-
-        // ---- announcements sync + generic new-announcement notifications
-        let baseline_ann = store
-            .meta_get(reminders::BASELINE_ANNOUNCEMENT_KEY)
-            .ok()
-            .flatten()
-            .and_then(|v| v.parse::<i64>().ok());
-        let sync_result = rt.block_on(async {
-            let _guard = crate::state::announcements_lock().lock().await;
-            announcements.sync().await
-        });
-        if let Ok(result) = sync_result {
-            let max_id = result.items.iter().map(|a| a.id).max().unwrap_or(0);
-            if let Some(base) = baseline_ann {
-                if settings.announcements {
-                    let mut fresh: Vec<_> = result.items.iter().filter(|a| a.id > base).collect();
-                    fresh.sort_by_key(|a| a.id);
-                    for a in fresh.into_iter().take(3) {
-                        notifications.push(NotificationPayload {
-                            id: stable_id(&format!("announcement:{}", a.id)),
-                            channel: CHANNEL_UPDATES,
-                            title: "إعلان جديد من الكلية".to_string(),
-                            body: "نُشر إعلان جديد. افتح التطبيق للاطلاع على التفاصيل.".to_string(),
-                        });
-                    }
+                if let Ok(json) = serde_json::to_string(&after) {
+                    let _ = store.meta_set_if_account_exists(
+                        &account_id,
+                        &reminders::sections_baseline_key(&account_id),
+                        &json,
+                    );
                 }
+
+                // ---- announcements sync + generic new-announcement notifications
+                let baseline_ann = store
+                    .meta_get(&reminders::announcement_baseline_key(&account_id))
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.parse::<i64>().ok());
+                let sync_result = rt.block_on(async {
+                    let _guard = crate::state::announcements_lock().lock().await;
+                    announcements.sync().await
+                });
+                cycle_ok = match sync_result {
+                    Ok(result) => {
+                        let max_id = result.items.iter().map(|a| a.id).max().unwrap_or(0);
+                        if let Some(base) = baseline_ann {
+                            if settings.announcements {
+                                let mut fresh: Vec<_> =
+                                    result.items.iter().filter(|a| a.id > base).collect();
+                                fresh.sort_by_key(|a| a.id);
+                                for a in fresh.into_iter().take(3) {
+                                    notifications.push(NotificationPayload {
+                                        id: stable_id(&format!("announcement:{}", a.id)),
+                                        channel: CHANNEL_UPDATES,
+                                        title: "إعلان جديد من الكلية".to_string(),
+                                        body: "نُشر إعلان جديد. افتح التطبيق للاطلاع على التفاصيل."
+                                            .to_string(),
+                                    });
+                                }
+                            }
+                        }
+                        let _ = store.meta_set_if_account_exists(
+                            &account_id,
+                            &reminders::announcement_baseline_key(&account_id),
+                            &max_id.to_string(),
+                        );
+                        true
+                    }
+                    Err(_) => false,
+                };
             }
-            if max_id > 0 {
-                let _ = store.meta_set(reminders::BASELINE_ANNOUNCEMENT_KEY, &max_id.to_string());
-            }
+        } else {
+            // The selected account was removed between the due check and the
+            // sync; nothing to do and no failure to retry.
+            cycle_ok = true;
         }
-        let _ = store.meta_set(LAST_SYNC_KEY, &now.to_string());
+        let finished = cit_core::now_unix();
+        if cycle_ok {
+            reminders::note_sync_success(&store, finished);
+        } else {
+            reminders::note_sync_failure(&store, finished);
+            retry = true;
+        }
+    } else if online && reminders::retry_pending(&store, now) {
+        // A previous failure scheduled a retry later; keep WorkManager
+        // retrying while the persisted backoff blocks actual network work.
+        retry = true;
     }
 
     let cached = cit.startup_state().ok().and_then(|s| s.cached);
@@ -198,6 +220,7 @@ fn run_background_sync_inner(online: bool) -> Result<String, String> {
         enabled: true,
         notifications,
         schedule,
+        retry,
     })
     .map_err(|e| e.to_string())
 }
@@ -206,14 +229,16 @@ fn run_background_sync_inner(online: bool) -> Result<String, String> {
 
 #[no_mangle]
 pub extern "system" fn Java_app_cit_mobile_NativeBridge_onBackground(_env: JNIEnv, _class: JClass) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = guard_panic(|| {
         let Some(app) = APP_HANDLE.get() else {
             return;
         };
         let Some(state) = app.try_state::<AppState>() else {
             return;
         };
-        let has_pin = security::has_pin(state.cit.secrets.as_ref()).unwrap_or(false);
+        // Fail closed: if the secret store cannot be read, assume a PIN exists
+        // and lock the app rather than leaving protected data exposed.
+        let has_pin = security::has_pin(state.cit.secrets.as_ref()).unwrap_or(true);
         if !has_pin {
             return;
         }
@@ -227,12 +252,12 @@ pub extern "system" fn Java_app_cit_mobile_NativeBridge_onBackground(_env: JNIEn
         }
         state.set_locked(true);
         let _ = app.emit(EVENT_APP_LOCK, true);
-    }));
+    });
 }
 
 #[no_mangle]
 pub extern "system" fn Java_app_cit_mobile_NativeBridge_onForeground(_env: JNIEnv, _class: JClass) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = guard_panic(|| {
         let Some(app) = APP_HANDLE.get() else {
             return;
         };
@@ -242,7 +267,7 @@ pub extern "system" fn Java_app_cit_mobile_NativeBridge_onForeground(_env: JNIEn
                 refresh_schedule(state.inner());
             }
         });
-    }));
+    });
 }
 
 #[no_mangle]
@@ -250,11 +275,11 @@ pub extern "system" fn Java_app_cit_mobile_NativeBridge_onBackPressed(
     _env: JNIEnv,
     _class: JClass,
 ) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = guard_panic(|| {
         if let Some(app) = APP_HANDLE.get() {
             let _ = app.emit(EVENT_ANDROID_BACK, true);
         }
-    }));
+    });
 }
 
 #[no_mangle]
@@ -266,9 +291,8 @@ pub extern "system" fn Java_app_cit_mobile_NativeBridge_runBackgroundSync(
 ) -> jstring {
     // A cold WorkManager/BootReceiver process has no Activity, so cache the
     // application context passed from Kotlin for the JNI helpers/secret store.
-    let _ = cit_mobile::cache_context(&mut env, &context);
-    let json = catch_unwind(AssertUnwindSafe(|| run_background_sync(online != 0)))
-        .unwrap_or_else(|_| "{}".to_string());
+    let _ = guard_panic(|| cit_mobile::cache_context(&mut env, &context));
+    let json = guard_panic(|| run_background_sync(online != 0)).unwrap_or_else(|| "{}".to_string());
     match env.new_string(json) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),

@@ -50,6 +50,8 @@ pub struct AppState {
     /// `true` while the optional PIN lock is engaged. Data commands refuse to
     /// run until the PIN is verified.
     pub locked: AtomicBool,
+    /// In-memory exponential throttle for wrong PIN attempts.
+    pub pin_throttle: crate::security::PinThrottle,
     pub active_turn: Mutex<Option<ActiveTurn>>,
     /// Token + notifier for the hidden print window currently rendering a PDF
     /// (desktop) or for the pending Android in-app print job.

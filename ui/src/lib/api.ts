@@ -40,20 +40,30 @@ import type {
 
 export class ApiError extends Error {
   code: string;
-  constructor(code: string, message: string) {
+  /** Suggested wait in seconds for throttled errors (e.g. PIN attempts). */
+  retryAfterSecs?: number;
+  constructor(code: string, message: string, retryAfterSecs?: number) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
+    this.retryAfterSecs = retryAfterSecs;
   }
 }
 
 export function toApiError(e: unknown): ApiError {
   if (e instanceof ApiError) return e;
   if (e && typeof e === 'object' && 'message' in e) {
-    const obj = e as { code?: unknown; message?: unknown };
+    const obj = e as { code?: unknown; message?: unknown; retryAfterSecs?: unknown };
+    const retryAfterSecs =
+      typeof obj.retryAfterSecs === 'number' &&
+      Number.isFinite(obj.retryAfterSecs) &&
+      obj.retryAfterSecs > 0
+        ? obj.retryAfterSecs
+        : undefined;
     return new ApiError(
       typeof obj.code === 'string' ? obj.code : 'error',
       typeof obj.message === 'string' ? obj.message : 'حدث خطأ غير متوقع.',
+      retryAfterSecs,
     );
   }
   if (typeof e === 'string') return new ApiError('error', e);

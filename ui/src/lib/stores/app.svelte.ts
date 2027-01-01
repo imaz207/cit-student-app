@@ -35,6 +35,13 @@ import {
 } from '../types';
 import { assistant } from './assistant.svelte';
 
+export interface VerifyPinResult {
+  ok: boolean;
+  throttled: boolean;
+  retryAfterSecs?: number;
+  message: string;
+}
+
 export type Screen =
   | 'dashboard'
   | 'timetable'
@@ -292,7 +299,8 @@ class AppStore {
     try {
       const [boot, sec, runtime] = await Promise.all([
         api.bootstrap(),
-        api.securityStatus().catch(() => ({ hasPin: false, locked: false })),
+        // Fail closed: if security status cannot be read, assume locked.
+        api.securityStatus().catch(() => ({ hasPin: true, locked: true })),
         api.runtimeInfo().catch(() => null),
       ]);
       if (runtime) this.platform = runtime.platform === 'android' ? 'android' : 'windows';
@@ -304,6 +312,9 @@ class AppStore {
       }
     } catch (e) {
       const err = toApiError(e);
+      // Fail closed: never expose data when bootstrap/security lookup fails.
+      this.hasPin = true;
+      this.lockLocal();
       this.toast('error', err.message);
     }
     this.booted = true;
@@ -442,7 +453,7 @@ class AppStore {
 
   async openCalendarResult(): Promise<void> {
     const res = this.calendarResult;
-    if (!res) return;
+    if (!res || this.locked) return;
     try {
       await api.openExportedFile(res.path);
       this.calendarResult = null;
@@ -453,7 +464,7 @@ class AppStore {
 
   async shareCalendarResult(): Promise<void> {
     const res = this.calendarResult;
-    if (!res) return;
+    if (!res || this.locked) return;
     try {
       await api.shareExportedFile(res.path);
     } catch (e) {
@@ -485,7 +496,9 @@ class AppStore {
       this.hasPin = s.hasPin;
       this.locked = s.locked;
     } catch {
-      /* keep the previous state */
+      // Fail closed: a failed security-status lookup must lock the app.
+      this.hasPin = true;
+      this.lockLocal();
     }
   }
 
@@ -563,7 +576,9 @@ class AppStore {
         await this.handleAppLock();
       }
     } catch {
-      /* keep the previous state */
+      // Fail closed: if lock status cannot be confirmed, lock locally.
+      this.hasPin = true;
+      await this.handleAppLock();
     }
   }
 
@@ -610,14 +625,29 @@ class AppStore {
     }
   }
 
-  async verifyPin(pin: string): Promise<boolean> {
+  async verifyPin(pin: string): Promise<VerifyPinResult> {
     try {
       await api.securityVerifyPin(pin);
       this.locked = false;
       await this.#resumeAfterUnlock();
-      return true;
-    } catch {
-      return false;
+      return { ok: true, throttled: false, message: '' };
+    } catch (e) {
+      // Never unlock on any error; distinguish throttling from wrong PIN and
+      // surface the structured retry delay from the backend.
+      const err = toApiError(e);
+      if (err.code === 'pin_throttled') {
+        return {
+          ok: false,
+          throttled: true,
+          retryAfterSecs: Math.max(1, err.retryAfterSecs ?? 1),
+          message: err.message,
+        };
+      }
+      return {
+        ok: false,
+        throttled: false,
+        message: err.code === 'invalid_pin' ? err.message : err.message || 'تعذّر التحقق من رمز PIN.',
+      };
     }
   }
 
@@ -628,9 +658,13 @@ class AppStore {
       this.cached = boot.cached;
       await this.loadSecurity();
     } catch (e) {
+      this.hasPin = true;
+      this.lockLocal();
       this.toast('error', toApiError(e).message);
       return;
     }
+    // loadSecurity may have failed closed again; do not start the session.
+    if (this.locked) return;
     await this.#startSession();
   }
 
@@ -878,7 +912,7 @@ class AppStore {
   /** Export the current screen as a branded PDF file. */
   async exportPdf(): Promise<void> {
     const section = this.screen;
-    if (this.pdfBusy || !PRINTABLE_SCREENS.has(section)) return;
+    if (this.locked || this.pdfBusy || !PRINTABLE_SCREENS.has(section)) return;
     this.pdfBusy = true;
     this.printRequest = null;
     try {
@@ -914,7 +948,7 @@ class AppStore {
 
   async openPdfResult(): Promise<void> {
     const res = this.pdfResult;
-    if (!res) return;
+    if (!res || this.locked) return;
     try {
       await api.openExportedFile(res.path);
       this.pdfResult = null;
@@ -925,7 +959,7 @@ class AppStore {
 
   async sharePdfResult(): Promise<void> {
     const res = this.pdfResult;
-    if (!res) return;
+    if (!res || this.locked) return;
     try {
       await api.shareExportedFile(res.path);
     } catch (e) {

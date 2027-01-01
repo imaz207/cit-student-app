@@ -5,14 +5,18 @@ on:
     branches: [master]
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   check:
-    name: Build & test (Windows)
+    name: Windows checks & tests
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -45,11 +49,98 @@ jobs:
         working-directory: ui
         run: npm run build
 
-      - name: Format check
-        run: cargo fmt --all --check
+      - name: Rust formatting check
+        run: cargo fmt --all -- --check
 
-      - name: Clippy
+      - name: Rust clippy (warnings as errors)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Tests
+      - name: Rust workspace tests
         run: cargo test --workspace
+
+  android:
+    name: Android debug build, Kotlin lint & backup manifest validation
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        shell: pwsh
+        run: |
+          $answers = 1..50 | ForEach-Object { 'y' }
+          $answers | & sdkmanager --licenses
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools" "ndk;29.0.13846066"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Setup Rust with Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: ". -> target"
+
+      - name: Install frontend dependencies
+        working-directory: ui
+        run: npm ci
+
+      - name: Build debug APK and verify merged, packaged and APK manifests
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-build.ps1 -DebugBuild -SkipChecks -NoCopy
+
+      - name: Kotlin compile and Android lint (app + plugin)
+        shell: pwsh
+        run: |
+          Push-Location src-tauri/gen/android
+          .\gradlew.bat :app:compileUniversalDebugKotlin :cit-mobile:compileDebugKotlin :app:lintUniversalDebug --no-daemon
+          if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
+          Pop-Location
+
+  security:
+    name: Dependency security audits (Rust + npm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Rust dependency audit
+        run: cargo audit
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: npm dependency audit
+        working-directory: ui
+        run: npm audit --audit-level=high

@@ -45,6 +45,10 @@ class BackgroundSyncWorker(appContext: Context, params: WorkerParameters) :
                     )
                 }
             }
+            // Retry while a sync failure/persisted backoff is pending; the
+            // Rust pass still enforces the exponential retry schedule before
+            // making any network request.
+            if (root.optBoolean("retry", false)) return Result.retry()
             Result.success()
         } catch (_: Throwable) {
             Result.retry()

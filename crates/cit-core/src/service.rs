@@ -277,7 +277,8 @@ impl CitService {
     fn touch_account(&self, account_id: &str) {
         if let Ok(Some(mut account)) = self.store.get_account(account_id) {
             account.last_used_at = now_unix();
-            let _ = self.store.upsert_account(&account);
+            // Conditional update: a concurrent forget_account must stay final.
+            let _ = self.store.update_account_if_exists(&account);
         }
     }
 

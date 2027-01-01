@@ -4,12 +4,13 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use cit_core::client::CitClient;
 use cit_core::models::Section;
 use cit_core::secrets::{
     ai_key_secret_key, password_secret_key, session_secret_key, MemorySecretStore, SecretStore,
 };
 use cit_core::store::{AccountRecord, Store};
-use cit_core::sync::{sha256_hex, SectionOutcome, SyncEvent, SyncOptions};
+use cit_core::sync::{sha256_hex, SectionOutcome, SyncEngine, SyncEvent, SyncOptions};
 use cit_core::{CitService, CoreError};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -292,6 +293,119 @@ async fn wrong_credentials_persist_nothing() {
         .get(&session_secret_key(&account_id))
         .unwrap()
         .is_none());
+}
+
+async fn login_response_error(status: u16, content_type: &str, body: &str) -> CoreError {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/resultab/index.php"))
+        .respond_with(
+            ResponseTemplate::new(status)
+                .insert_header("content-type", content_type)
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+    let (service, store, secrets) = test_service(&server);
+    let err = service
+        .sign_in(STUDENT_ID, PASSWORD, None)
+        .await
+        .unwrap_err();
+    assert!(store.list_accounts().unwrap().is_empty());
+    let account_id = CitService::account_id_for(STUDENT_ID);
+    assert!(secrets
+        .get(&password_secret_key(&account_id))
+        .unwrap()
+        .is_none());
+    assert!(secrets
+        .get(&session_secret_key(&account_id))
+        .unwrap()
+        .is_none());
+    err
+}
+
+#[tokio::test]
+async fn login_errors_are_classified_beyond_bad_credentials() {
+    // Portal maintenance (503 page and 200 maintenance page).
+    let err = login_response_error(
+        503,
+        "text/html; charset=utf-8",
+        "<html><body><h1>Website under maintenance</h1></body></html>",
+    )
+    .await;
+    assert!(matches!(err, CoreError::PortalMaintenance));
+    assert_eq!(err.code(), "portal_maintenance");
+
+    let err = login_response_error(
+        200,
+        "text/html; charset=utf-8",
+        "<html><body>الموقع تحت الصيانة حالياً</body></html>",
+    )
+    .await;
+    assert!(matches!(err, CoreError::PortalMaintenance));
+    assert_eq!(err.code(), "portal_maintenance");
+
+    // WAF / security challenge pages (403 and 200).
+    let err = login_response_error(
+        403,
+        "text/html",
+        "<html><title>Attention Required! | Cloudflare</title><body>Just a moment...</body></html>",
+    )
+    .await;
+    assert!(matches!(err, CoreError::PortalSecurityChallenge));
+    assert_eq!(err.code(), "portal_security_challenge");
+
+    let err = login_response_error(
+        200,
+        "text/html",
+        "<html><body>Checking your browser before accessing the site</body></html>",
+    )
+    .await;
+    assert!(matches!(err, CoreError::PortalSecurityChallenge));
+    assert_eq!(err.code(), "portal_security_challenge");
+
+    // Unexpected HTML (no login form) and non-HTML body.
+    let err = login_response_error(
+        200,
+        "text/html; charset=utf-8",
+        "<html><body><h1>Welcome</h1></body></html>",
+    )
+    .await;
+    assert!(matches!(err, CoreError::UnexpectedPortalResponse));
+    assert_eq!(err.code(), "portal_unexpected");
+
+    let err = login_response_error(200, "application/json", r#"{"status":"ok"}"#).await;
+    assert!(matches!(err, CoreError::UnexpectedPortalResponse));
+    assert_eq!(err.code(), "portal_unexpected");
+
+    // Server-side errors / unavailable service.
+    let err = login_response_error(500, "text/plain", "Internal Server Error").await;
+    assert!(matches!(err, CoreError::PortalUnavailable { status: 500 }));
+    assert_eq!(err.code(), "portal_unavailable");
+
+    let err = login_response_error(502, "text/html", "<html>Bad Gateway</html>").await;
+    assert!(matches!(err, CoreError::PortalUnavailable { status: 502 }));
+    assert_eq!(err.code(), "portal_unavailable");
+
+    // Wrong credentials still render the login form and keep their own code.
+    let err = login_response_error(200, "text/html; charset=utf-8", LOGIN_PAGE).await;
+    assert!(matches!(err, CoreError::InvalidCredentials));
+    assert_eq!(err.code(), "invalid_credentials");
+}
+
+#[tokio::test]
+async fn login_redirect_without_session_is_not_bad_credentials() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/resultab/index.php"))
+        .respond_with(redirect("dashboard.php"))
+        .mount(&server)
+        .await;
+    let client = CitClient::with_min_interval(server.uri(), Duration::ZERO).unwrap();
+    let err = client.login(STUDENT_ID, PASSWORD).await.unwrap_err();
+    assert!(matches!(err, CoreError::UnexpectedPortalResponse));
+    assert_eq!(err.code(), "portal_unexpected");
+    assert!(client.session_cookie().is_none());
 }
 
 #[tokio::test]
@@ -893,4 +1007,46 @@ async fn sign_in_saved_uses_stored_password() {
     secrets.delete(&password_secret_key(&account_id)).unwrap();
     let err = service.sign_in_saved(&account_id, None).await.unwrap_err();
     assert!(matches!(err, CoreError::Other(_)));
+}
+
+#[tokio::test]
+async fn sync_after_deletion_does_not_resurrect_account_or_snapshots() {
+    let server = MockServer::start().await;
+    mount_portal(&server).await;
+    let (service, store, secrets) = test_service(&server);
+    let report = service.sign_in(STUDENT_ID, PASSWORD, None).await.unwrap();
+    assert!(report.error.is_none());
+    let account_id = CitService::account_id_for(STUDENT_ID);
+    let conv = store.create_conversation(&account_id, "محادثة").unwrap();
+    service.forget_account(&account_id).unwrap();
+    assert!(store.get_account(&account_id).unwrap().is_none());
+
+    // A sync that was already in flight (here simulated by running the engine
+    // with the deleted account id) must not recreate the account or any
+    // account-scoped rows.
+    let client = CitClient::with_min_interval(server.uri(), Duration::ZERO).unwrap();
+    client.set_session_cookie(Some("session-1".into()));
+    let engine = SyncEngine::with_options(&store, secrets.as_ref(), SyncOptions::default());
+    let report = engine.sync_account(&client, &account_id, None, None).await;
+    assert!(
+        report.error.is_none(),
+        "unexpected error: {:?}",
+        report.error
+    );
+
+    assert!(store.get_account(&account_id).unwrap().is_none());
+    assert!(store.get_all_snapshots(&account_id).unwrap().is_empty());
+    assert!(store.get_section_statuses(&account_id).unwrap().is_empty());
+    assert!(store.get_photo(&account_id).unwrap().is_none());
+    assert_eq!(
+        store.meta_get(&format!("photo_path:{account_id}")).unwrap(),
+        None
+    );
+    assert!(store.list_conversations(&account_id).unwrap().is_empty());
+    assert!(store.get_conversation(&conv.id).unwrap().is_none());
+    assert!(store.list_chat_messages(&conv.id).unwrap().is_empty());
+    assert_ne!(
+        store.last_account_id().unwrap().as_deref(),
+        Some(account_id.as_str())
+    );
 }

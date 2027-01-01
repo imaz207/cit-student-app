@@ -173,6 +173,11 @@ impl AiClient {
         if key.is_empty() {
             return Err(AiError::NotConfigured);
         }
+        if key.len() > 4096 || key.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(AiError::InvalidConfig(
+                "مفتاح API غير صالح. الصق المفتاح كما هو دون مسافات أو أسطر إضافية.".into(),
+            ));
+        }
         let http = Client::builder()
             // Never forward the API key through redirects.
             .redirect(reqwest::redirect::Policy::none())

@@ -29,7 +29,7 @@ use crate::backend::TauriBackend;
 use crate::calendar::{export_calendar, CalendarExportResult};
 use crate::error::AppError;
 use crate::reminders::{self, RemindersSettings};
-use crate::security::{self, SecurityStatus};
+use crate::security::{self, PinOutcome, SecurityStatus};
 use crate::state::{ActiveTurn, AppState, EVENT_ASSISTANT, EVENT_SYNC};
 #[cfg(not(target_os = "android"))]
 use tauri_plugin_autostart::ManagerExt as _;
@@ -83,12 +83,12 @@ fn valid_account_id(id: &str) -> bool {
     id.len() == 20 && id.starts_with("acc_") && id[4..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// API keys are single-line tokens; reject whitespace/control characters and
-/// absurd lengths before they reach the OS secret store.
+/// API keys are single-line tokens; reject empty values, whitespace/control
+/// characters and absurd lengths before they reach the OS secret store.
 fn validate_api_key(raw: &str) -> Result<&str, AppError> {
     let key = raw.trim();
     if key.is_empty() {
-        return Ok(key);
+        return Err(AppError::new("invalid_input", "أدخل مفتاح API أولاً."));
     }
     if key.len() > MAX_API_KEY_BYTES || key.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(AppError::new(
@@ -99,8 +99,45 @@ fn validate_api_key(raw: &str) -> Result<&str, AppError> {
     Ok(key)
 }
 
+/// Validate an optional test/list API key override. Blank means "use the
+/// stored key" (if any); non-blank must pass the same validation as saving.
+fn validate_optional_api_key(raw: Option<&str>) -> Result<Option<&str>, AppError> {
+    match raw.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(key) => validate_api_key(key).map(Some),
+    }
+}
+
+fn pin_throttled_error(retry_after_secs: i64) -> AppError {
+    AppError::new(
+        "pin_throttled",
+        format!(
+            "محاولات كثيرة غير صحيحة. أعد المحاولة بعد {} ثانية.",
+            retry_after_secs.max(1)
+        ),
+    )
+    .with_retry_after_secs(retry_after_secs)
+}
+
+/// Map a throttled PIN verification result to a command result. Only
+/// `Correct` unlocks; errors from the secret store propagate unchanged.
+fn check_pin_outcome(outcome: PinOutcome, wrong_message: &str) -> Result<(), AppError> {
+    match outcome {
+        PinOutcome::Correct => Ok(()),
+        PinOutcome::Wrong {
+            retry_after_secs: None,
+        } => Err(AppError::new("invalid_pin", wrong_message)),
+        PinOutcome::Wrong {
+            retry_after_secs: Some(secs),
+        }
+        | PinOutcome::Throttled {
+            retry_after_secs: secs,
+        } => Err(pin_throttled_error(secs)),
+    }
+}
+
 /// Reject data commands while the optional PIN lock is engaged.
-fn ensure_unlocked(state: &AppState) -> Result<(), AppError> {
+pub(crate) fn ensure_unlocked(state: &AppState) -> Result<(), AppError> {
     if state.is_locked() {
         Err(AppError::new(
             "locked",
@@ -183,7 +220,10 @@ pub async fn login(
     let progress = move |ev: SyncEvent| {
         let _ = emitter.emit(EVENT_SYNC, &ev);
     };
-    let report = state.cit.sign_in(sid, &password, Some(&progress)).await?;
+    let result = state.cit.sign_in(sid, &password, Some(&progress)).await;
+    let ok = matches!(&result, Ok(report) if reminders::sync_report_succeeded(report));
+    reminders::note_manual_sync_result(&state.cit.store, cit_core::now_unix(), ok);
+    let report = result?;
     let startup = state.cit.startup_state()?;
     #[cfg(target_os = "android")]
     crate::android_bg::refresh_schedule(state.inner());
@@ -210,10 +250,10 @@ pub async fn login_saved(
     let progress = move |ev: SyncEvent| {
         let _ = emitter.emit(EVENT_SYNC, &ev);
     };
-    let report = state
-        .cit
-        .sign_in_saved(&account_id, Some(&progress))
-        .await?;
+    let result = state.cit.sign_in_saved(&account_id, Some(&progress)).await;
+    let ok = matches!(&result, Ok(report) if reminders::sync_report_succeeded(report));
+    reminders::note_manual_sync_result(&state.cit.store, cit_core::now_unix(), ok);
+    let report = result?;
     let startup = state.cit.startup_state()?;
     #[cfg(target_os = "android")]
     crate::android_bg::refresh_schedule(state.inner());
@@ -229,14 +269,20 @@ pub async fn sync_now(
     state: State<'_, AppState>,
 ) -> Result<Option<SyncReport>, AppError> {
     ensure_unlocked(&state)?;
-    let report = {
+    let result = {
         let _guard = crate::state::sync_lock().lock().await;
         let emitter = app.clone();
         let progress = move |ev: SyncEvent| {
             let _ = emitter.emit(EVENT_SYNC, &ev);
         };
-        state.cit.sync_last(Some(&progress)).await?
+        state.cit.sync_last(Some(&progress)).await
     };
+    reminders::note_manual_sync_result(
+        &state.cit.store,
+        cit_core::now_unix(),
+        reminders::portal_sync_succeeded(&result),
+    );
+    let report = result?;
     // Refresh public announcements best-effort alongside the portal sync.
     {
         let _guard = crate::state::announcements_lock().lock().await;
@@ -271,7 +317,11 @@ pub async fn forget_account(
     if !valid_account_id(&account_id) {
         return Err(AppError::new("invalid_input", "معرّف الحساب غير صالح."));
     }
+    // Serialise with in-flight syncs so a background/foreground sync racing
+    // with deletion can never recreate the account or its related data.
+    let _guard = crate::state::sync_lock().lock().await;
     state.cit.forget_account(&account_id)?;
+    reminders::clear_account_baselines(&state.cit.store, &account_id);
     #[cfg(target_os = "android")]
     crate::android_bg::refresh_schedule(state.inner());
     Ok(())
@@ -279,10 +329,21 @@ pub async fn forget_account(
 
 // ---------------------------------------------------------------- assistant
 
+fn assistant_has_key_for_settings(state: &AppState) -> Result<bool, AppError> {
+    let settings = state.assistant.settings();
+    // A fresh install has no provider selected yet; there is no key to look
+    // up and an empty provider id must not make assistant_state fail.
+    if settings.provider_id.trim().is_empty() {
+        return Ok(false);
+    }
+    Ok(state.assistant.has_api_key(&settings.provider_id)?)
+}
+
 #[tauri::command]
 pub async fn assistant_state(state: State<'_, AppState>) -> Result<AssistantStateInfo, AppError> {
+    ensure_unlocked(&state)?;
     let settings = state.assistant.settings();
-    let has_api_key = state.assistant.has_api_key(&settings.provider_id)?;
+    let has_api_key = assistant_has_key_for_settings(&state)?;
     Ok(AssistantStateInfo {
         settings,
         has_api_key,
@@ -295,6 +356,7 @@ pub async fn assistant_save_settings(
     state: State<'_, AppState>,
     settings: AiSettings,
 ) -> Result<AiSettings, AppError> {
+    ensure_unlocked(&state)?;
     Ok(state.assistant.save_settings(&settings)?)
 }
 
@@ -304,6 +366,7 @@ pub async fn assistant_save_api_key(
     provider_id: String,
     api_key: String,
 ) -> Result<bool, AppError> {
+    ensure_unlocked(&state)?;
     let key = validate_api_key(&api_key)?;
     state.assistant.save_api_key(&provider_id, key)?;
     Ok(state.assistant.has_api_key(&provider_id)?)
@@ -314,6 +377,7 @@ pub async fn assistant_delete_api_key(
     state: State<'_, AppState>,
     provider_id: String,
 ) -> Result<bool, AppError> {
+    ensure_unlocked(&state)?;
     state.assistant.delete_api_key(&provider_id)?;
     Ok(state.assistant.has_api_key(&provider_id)?)
 }
@@ -325,6 +389,7 @@ pub async fn assistant_has_api_key(
     state: State<'_, AppState>,
     provider_id: String,
 ) -> Result<bool, AppError> {
+    ensure_unlocked(&state)?;
     Ok(state.assistant.has_api_key(&provider_id)?)
 }
 
@@ -334,7 +399,8 @@ pub async fn assistant_test_connection(
     settings: AiSettings,
     api_key: Option<String>,
 ) -> Result<ConnectionCheck, AppError> {
-    let key = api_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+    ensure_unlocked(&state)?;
+    let key = validate_optional_api_key(api_key.as_deref())?;
     Ok(state.assistant.test_connection(&settings, key).await?)
 }
 
@@ -344,7 +410,8 @@ pub async fn assistant_list_models(
     settings: AiSettings,
     api_key: Option<String>,
 ) -> Result<Vec<String>, AppError> {
-    let key = api_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+    ensure_unlocked(&state)?;
+    let key = validate_optional_api_key(api_key.as_deref())?;
     Ok(state.assistant.list_models(&settings, key).await?)
 }
 
@@ -396,6 +463,7 @@ pub async fn assistant_delete_conversation(
 
 #[tauri::command]
 pub async fn assistant_active_turn(state: State<'_, AppState>) -> Result<Option<String>, AppError> {
+    ensure_unlocked(&state)?;
     let active = state.active_turn.lock().unwrap_or_else(|e| e.into_inner());
     Ok(active.as_ref().map(|t| t.id.clone()))
 }
@@ -496,6 +564,7 @@ pub async fn assistant_send(
 
 #[tauri::command]
 pub async fn assistant_cancel(state: State<'_, AppState>) -> Result<(), AppError> {
+    ensure_unlocked(&state)?;
     let active = state.active_turn.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(turn) = active.as_ref() {
         turn.cancel.cancel();
@@ -713,15 +782,18 @@ pub async fn security_set_pin(
     ensure_unlocked(&state)?;
     let secrets = state.cit.secrets.as_ref();
     if security::has_pin(secrets)? {
-        let ok = match current_pin.as_deref() {
-            Some(current) => security::verify_pin(secrets, current)?,
-            None => false,
+        let outcome = match current_pin.as_deref() {
+            Some(current) => state
+                .pin_throttle
+                .verify(secrets, current, cit_core::now_unix())?,
+            None => PinOutcome::Wrong {
+                retry_after_secs: None,
+            },
         };
-        if !ok {
-            return Err(AppError::new("invalid_pin", "رمز القفل الحالي غير صحيح."));
-        }
+        check_pin_outcome(outcome, "رمز القفل الحالي غير صحيح.")?;
     }
     security::set_pin(secrets, &pin)?;
+    state.pin_throttle.reset();
     Ok(SecurityStatus {
         has_pin: true,
         locked: false,
@@ -736,13 +808,39 @@ pub async fn security_clear_pin(
 ) -> Result<SecurityStatus, AppError> {
     ensure_unlocked(&state)?;
     let secrets = state.cit.secrets.as_ref();
-    if !security::verify_pin(secrets, &pin)? {
-        return Err(AppError::new("invalid_pin", "رمز القفل غير صحيح."));
-    }
+    let outcome = state
+        .pin_throttle
+        .verify(secrets, &pin, cit_core::now_unix())?;
+    check_pin_outcome(outcome, "رمز القفل غير صحيح.")?;
     security::clear_pin(secrets)?;
+    state.pin_throttle.reset();
     state.set_locked(false);
     Ok(SecurityStatus {
         has_pin: false,
+        locked: false,
+    })
+}
+
+fn verify_pin_inner(state: &AppState, pin: &str) -> Result<SecurityStatus, AppError> {
+    let secrets = state.cit.secrets.as_ref();
+    // If the app was locked only because the secret store could not be read
+    // (fail-closed) and it now reports that no PIN is configured, recover
+    // instead of trapping the user. A store error still propagates.
+    if !security::has_pin(secrets)? {
+        state.pin_throttle.reset();
+        state.set_locked(false);
+        return Ok(SecurityStatus {
+            has_pin: false,
+            locked: false,
+        });
+    }
+    let outcome = state
+        .pin_throttle
+        .verify(secrets, pin, cit_core::now_unix())?;
+    check_pin_outcome(outcome, "رمز القفل غير صحيح.")?;
+    state.set_locked(false);
+    Ok(SecurityStatus {
+        has_pin: true,
         locked: false,
     })
 }
@@ -752,16 +850,7 @@ pub async fn security_verify_pin(
     state: State<'_, AppState>,
     pin: String,
 ) -> Result<SecurityStatus, AppError> {
-    let secrets = state.cit.secrets.as_ref();
-    if security::verify_pin(secrets, &pin)? {
-        state.set_locked(false);
-        Ok(SecurityStatus {
-            has_pin: true,
-            locked: false,
-        })
-    } else {
-        Err(AppError::new("invalid_pin", "رمز القفل غير صحيح."))
-    }
+    verify_pin_inner(&state, &pin)
 }
 
 #[tauri::command]
@@ -866,6 +955,132 @@ pub async fn android_exit_app(app: AppHandle) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cit_ai::AssistantService;
+    use cit_core::announcements::AnnouncementService;
+    use cit_core::secrets::MemorySecretStore;
+    use cit_core::store::Store;
+    use cit_core::CitService;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
+    fn test_state(secrets: Arc<dyn cit_core::secrets::SecretStore>, locked: bool) -> AppState {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let announcements = Arc::new(AnnouncementService::new(store.clone()).unwrap());
+        AppState {
+            cit: Arc::new(CitService::new(store.clone(), secrets.clone())),
+            assistant: Arc::new(AssistantService::new(store, secrets)),
+            announcements,
+            locked: AtomicBool::new(locked),
+            pin_throttle: crate::security::PinThrottle::new(),
+            active_turn: Mutex::new(None),
+            print_ready: Mutex::new(None),
+        }
+    }
+
+    struct FailingSecretStore;
+
+    impl cit_core::secrets::SecretStore for FailingSecretStore {
+        fn get(&self, _key: &str) -> Result<Option<String>, cit_core::CoreError> {
+            Err(cit_core::CoreError::secret("backend unavailable"))
+        }
+        fn set(&self, _key: &str, _value: &str) -> Result<(), cit_core::CoreError> {
+            Err(cit_core::CoreError::secret("backend unavailable"))
+        }
+        fn delete(&self, _key: &str) -> Result<(), cit_core::CoreError> {
+            Err(cit_core::CoreError::secret("backend unavailable"))
+        }
+    }
+
+    #[test]
+    fn locked_state_blocks_data_and_assistant_commands() {
+        let secrets: Arc<dyn cit_core::secrets::SecretStore> = Arc::new(MemorySecretStore::new());
+        let state = test_state(secrets, true);
+        let err = ensure_unlocked(&state).unwrap_err();
+        assert_eq!(err.code, "locked");
+        state.set_locked(false);
+        assert!(ensure_unlocked(&state).is_ok());
+    }
+
+    #[test]
+    fn pin_outcomes_map_to_invalid_or_throttled_errors() {
+        assert!(check_pin_outcome(PinOutcome::Correct, "wrong").is_ok());
+
+        let err = check_pin_outcome(
+            PinOutcome::Wrong {
+                retry_after_secs: None,
+            },
+            "wrong",
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "invalid_pin");
+        assert_eq!(err.retry_after_secs, None);
+
+        let err = check_pin_outcome(
+            PinOutcome::Wrong {
+                retry_after_secs: Some(4),
+            },
+            "wrong",
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "pin_throttled");
+        assert_eq!(err.retry_after_secs, Some(4));
+
+        let err = check_pin_outcome(
+            PinOutcome::Throttled {
+                retry_after_secs: 7,
+            },
+            "wrong",
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "pin_throttled");
+        assert_eq!(err.retry_after_secs, Some(7));
+    }
+
+    #[test]
+    fn pin_verification_fails_closed_and_recovers_when_no_pin_exists() {
+        // No PIN configured and a stale fail-closed lock: an unlock attempt
+        // reports no PIN and clears the lock instead of trapping the user.
+        let secrets: Arc<dyn cit_core::secrets::SecretStore> = Arc::new(MemorySecretStore::new());
+        let state = test_state(secrets, true);
+        let status = verify_pin_inner(&state, "1234").unwrap();
+        assert!(!status.has_pin);
+        assert!(!status.locked);
+        assert!(!state.is_locked());
+
+        // Secret-store failure keeps the app locked and is not counted as a
+        // wrong PIN attempt.
+        let failing = test_state(Arc::new(FailingSecretStore), true);
+        let err = verify_pin_inner(&failing, "1234").unwrap_err();
+        assert_eq!(err.code, cit_core::CoreError::secret("x").code());
+        assert!(failing.is_locked());
+        assert_eq!(failing.pin_throttle.retry_after(cit_core::now_unix()), None);
+
+        // A real PIN stays locked on wrong input and throttles after repeated
+        // failures.
+        let secrets = Arc::new(MemorySecretStore::new());
+        crate::security::set_pin(secrets.as_ref(), "1234").unwrap();
+        let state = test_state(secrets, true);
+        for _ in 0..crate::security::PIN_THROTTLE_FREE_ATTEMPTS {
+            let err = verify_pin_inner(&state, "0000").unwrap_err();
+            assert_eq!(err.code, "invalid_pin");
+            assert!(state.is_locked());
+        }
+        let err = verify_pin_inner(&state, "0000").unwrap_err();
+        assert_eq!(err.code, "pin_throttled");
+        assert!(err.retry_after_secs.unwrap() > 0);
+        assert!(state.is_locked());
+        // While throttled even the correct PIN is refused.
+        let err = verify_pin_inner(&state, "1234").unwrap_err();
+        assert_eq!(err.code, "pin_throttled");
+        assert!(state.is_locked());
+    }
+
+    #[test]
+    fn assistant_state_handles_fresh_install_without_provider() {
+        let secrets: Arc<dyn cit_core::secrets::SecretStore> = Arc::new(MemorySecretStore::new());
+        let state = test_state(secrets, false);
+        assert!(!assistant_has_key_for_settings(&state).unwrap());
+    }
 
     #[test]
     fn account_ids_are_validated() {
@@ -879,9 +1094,16 @@ mod tests {
     #[test]
     fn api_keys_are_single_line_and_bounded() {
         assert_eq!(validate_api_key("  sk-test-123  ").unwrap(), "sk-test-123");
-        assert_eq!(validate_api_key("   ").unwrap(), "");
+        assert!(validate_api_key("   ").is_err());
         assert!(validate_api_key("sk-test\nsecond-line").is_err());
         assert!(validate_api_key("sk test").is_err());
         assert!(validate_api_key(&"k".repeat(MAX_API_KEY_BYTES + 1)).is_err());
+        assert_eq!(validate_optional_api_key(None).unwrap(), None);
+        assert_eq!(validate_optional_api_key(Some("  ")).unwrap(), None);
+        assert_eq!(
+            validate_optional_api_key(Some("  sk-test  ")).unwrap(),
+            Some("sk-test")
+        );
+        assert!(validate_optional_api_key(Some("sk test")).is_err());
     }
 }

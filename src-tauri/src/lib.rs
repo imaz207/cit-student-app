@@ -12,6 +12,7 @@ mod backend;
 mod calendar;
 mod commands;
 pub mod error;
+mod panic_guard;
 pub mod pdf;
 mod reminders;
 mod schedule;
@@ -132,7 +133,9 @@ pub fn run() {
         #[cfg(not(target_os = "android"))]
         let secrets: Arc<dyn SecretStore> = Arc::new(WindowsSecretStore);
 
-        let locked = security::has_pin(secrets.as_ref()).unwrap_or(false);
+        // Fail closed: if the OS secret store cannot be read at startup, assume
+        // the app is locked rather than exposing protected data.
+        let locked = security::has_pin(secrets.as_ref()).unwrap_or(true);
         let announcements = Arc::new(AnnouncementService::new(store.clone())?);
         let cit = Arc::new(CitService::new(store.clone(), secrets.clone()));
         let assistant = Arc::new(AssistantService::new(store, secrets));
@@ -141,6 +144,7 @@ pub fn run() {
             assistant,
             announcements,
             locked: AtomicBool::new(locked),
+            pin_throttle: security::PinThrottle::new(),
             active_turn: Mutex::new(None),
             print_ready: Mutex::new(None),
         });
@@ -179,7 +183,7 @@ pub fn run() {
         }
     });
 
-    builder
+    let run_result = builder
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap,
             commands::get_cached,
@@ -233,6 +237,10 @@ pub fn run() {
             update::open_latest_release,
             update::open_feedback,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running CIT Student app");
+        .run(tauri::generate_context!());
+    if let Err(err) = run_result {
+        // Avoid panicking across the runtime/FFI boundary; report the failure
+        // and let the caller unwind/exit cleanly.
+        eprintln!("error while running CIT Student app: {err}");
+    }
 }

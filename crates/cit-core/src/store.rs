@@ -11,12 +11,19 @@ use serde::{Deserialize, Serialize};
 use crate::error::CoreError;
 use crate::models::{Announcement, Section};
 
-const SCHEMA: &str = r#"
+/// Current schema version stored in SQLite `PRAGMA user_version`.
+pub const SCHEMA_VERSION: u32 = 1;
+
+const PRAGMAS: &str = r#"
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 PRAGMA synchronous = NORMAL;
 PRAGMA busy_timeout = 5000;
+"#;
 
+/// Version 1: the original schema (also upgrades unversioned legacy databases
+/// created before `PRAGMA user_version` was introduced, preserving all rows).
+const INITIAL_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -103,6 +110,59 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation
     ON chat_messages(conversation_id, created_at);
 "#;
+
+/// One ordered, forward-only schema migration.
+#[derive(Debug, Clone, Copy)]
+struct Migration {
+    version: u32,
+    sql: &'static str,
+}
+
+const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    sql: INITIAL_SCHEMA,
+}];
+
+fn schema_version_of(conn: &Connection) -> Result<u32, CoreError> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    u32::try_from(version).map_err(|_| CoreError::storage("رقم إصدار قاعدة البيانات غير صالح"))
+}
+
+/// Apply all pending migrations in order, each in its own transaction. Any
+/// failure rolls that migration back and leaves `user_version` at the last
+/// successfully applied version; the database is never partially migrated.
+fn migrate_with(conn: &mut Connection, migrations: &[Migration]) -> Result<(), CoreError> {
+    let current = schema_version_of(conn)?;
+    for pair in migrations.windows(2) {
+        if pair[0].version >= pair[1].version {
+            return Err(CoreError::storage("ترتيب ترقيات قاعدة البيانات غير صالح."));
+        }
+    }
+    let latest = migrations.iter().map(|m| m.version).max().unwrap_or(0);
+    if current > latest {
+        return Err(CoreError::storage(
+            "قاعدة البيانات أحدث من إصدار التطبيق الحالي.",
+        ));
+    }
+    let mut applied = current;
+    for migration in migrations {
+        if migration.version <= applied {
+            continue;
+        }
+        if migration.version != applied + 1 {
+            return Err(CoreError::storage(format!(
+                "ترقية قاعدة البيانات {} مفقودة.",
+                applied + 1
+            )));
+        }
+        let tx = conn.transaction()?;
+        tx.execute_batch(migration.sql)?;
+        tx.pragma_update(None, "user_version", i64::from(migration.version))?;
+        tx.commit()?;
+        applied = migration.version;
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -192,8 +252,9 @@ impl Store {
         Self::init(conn)
     }
 
-    fn init(conn: Connection) -> Result<Self, CoreError> {
-        conn.execute_batch(SCHEMA)?;
+    fn init(mut conn: Connection) -> Result<Self, CoreError> {
+        conn.execute_batch(PRAGMAS)?;
+        migrate_with(&mut conn, MIGRATIONS)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -201,6 +262,11 @@ impl Store {
 
     fn db(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Schema version currently stored in the database header.
+    pub fn schema_version(&self) -> Result<u32, CoreError> {
+        schema_version_of(&self.db())
     }
 
     // ---------------------------------------------------------------- meta
@@ -229,6 +295,24 @@ impl Store {
         self.db()
             .execute("DELETE FROM meta WHERE key = ?1", params![key])?;
         Ok(())
+    }
+
+    /// Set a meta key only while `account_id` still exists. Returns `false`
+    /// (and writes nothing) when the account was deleted concurrently.
+    pub fn meta_set_if_account_exists(
+        &self,
+        account_id: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<bool, CoreError> {
+        let changed = self.db().execute(
+            r#"INSERT INTO meta(key, value)
+               SELECT ?2, ?3
+               WHERE EXISTS (SELECT 1 FROM accounts WHERE account_id = ?1)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value"#,
+            params![account_id, key, value],
+        )?;
+        Ok(changed > 0)
     }
 
     // ------------------------------------------------------------ accounts
@@ -266,6 +350,29 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// Update an existing account row without ever recreating a deleted one.
+    /// Returns `false` when the account no longer exists.
+    pub fn update_account_if_exists(&self, account: &AccountRecord) -> Result<bool, CoreError> {
+        let changed = self.db().execute(
+            r#"UPDATE accounts
+               SET student_id = ?2,
+                   display_name = ?3,
+                   department = ?4,
+                   term = ?5,
+                   last_used_at = ?6
+               WHERE account_id = ?1"#,
+            params![
+                account.account_id,
+                account.student_id,
+                account.display_name,
+                account.department,
+                account.term,
+                account.last_used_at
+            ],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn get_account(&self, account_id: &str) -> Result<Option<AccountRecord>, CoreError> {
@@ -314,17 +421,30 @@ impl Store {
     }
 
     /// Remove the account row and every cached piece of data for it.
+    ///
+    /// The wipe is a single transaction so a concurrent background sync can
+    /// never leave orphaned snapshots/statuses/photos/chat rows behind or
+    /// resurrect the account after deletion.
     pub fn remove_account(&self, account_id: &str) -> Result<(), CoreError> {
-        self.clear_account_data(account_id)?;
-        self.db().execute(
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        Self::clear_account_data_tx(&tx, account_id)?;
+        tx.execute(
             "DELETE FROM accounts WHERE account_id = ?1",
             params![account_id],
         )?;
+        tx.execute(
+            "DELETE FROM meta WHERE key = 'last_account_id' AND value = ?1",
+            params![account_id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
     // ----------------------------------------------------------- snapshots
 
+    /// Insert or update a snapshot, but only while the account still exists.
+    /// A background sync racing with account deletion must not recreate data.
     pub fn save_snapshot(
         &self,
         account_id: &str,
@@ -336,7 +456,8 @@ impl Store {
     ) -> Result<(), CoreError> {
         self.db().execute(
             r#"INSERT INTO snapshots(account_id, section, payload_json, schema_version, fetched_at, content_hash)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+               SELECT ?1, ?2, ?3, ?4, ?5, ?6
+               WHERE EXISTS (SELECT 1 FROM accounts WHERE account_id = ?1)
                ON CONFLICT(account_id, section) DO UPDATE SET
                    payload_json = excluded.payload_json,
                    schema_version = excluded.schema_version,
@@ -429,7 +550,8 @@ impl Store {
     ) -> Result<(), CoreError> {
         self.db().execute(
             r#"INSERT INTO section_status(account_id, section, status, message, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5)
+               SELECT ?1, ?2, ?3, ?4, ?5
+               WHERE EXISTS (SELECT 1 FROM accounts WHERE account_id = ?1)
                ON CONFLICT(account_id, section) DO UPDATE SET
                    status = excluded.status,
                    message = excluded.message,
@@ -483,7 +605,8 @@ impl Store {
     ) -> Result<(), CoreError> {
         self.db().execute(
             r#"INSERT INTO photos(account_id, bytes, content_type, fetched_at)
-               VALUES (?1, ?2, ?3, ?4)
+               SELECT ?1, ?2, ?3, ?4
+               WHERE EXISTS (SELECT 1 FROM accounts WHERE account_id = ?1)
                ON CONFLICT(account_id) DO UPDATE SET
                    bytes = excluded.bytes,
                    content_type = excluded.content_type,
@@ -491,6 +614,43 @@ impl Store {
             params![account_id, bytes, content_type, fetched_at],
         )?;
         Ok(())
+    }
+
+    /// Save a photo and its source path atomically, only while the account
+    /// still exists. Returns `false` when the account was deleted first.
+    pub fn save_photo_with_path(
+        &self,
+        account_id: &str,
+        bytes: &[u8],
+        content_type: &str,
+        fetched_at: i64,
+        photo_path: &str,
+    ) -> Result<bool, CoreError> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let exists: i64 = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE account_id = ?1)",
+            params![account_id],
+            |row| row.get(0),
+        )?;
+        if exists == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            r#"INSERT INTO photos(account_id, bytes, content_type, fetched_at)
+               VALUES (?1, ?2, ?3, ?4)
+               ON CONFLICT(account_id) DO UPDATE SET
+                   bytes = excluded.bytes,
+                   content_type = excluded.content_type,
+                   fetched_at = excluded.fetched_at"#,
+            params![account_id, bytes, content_type, fetched_at],
+        )?;
+        tx.execute(
+            "INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![format!("photo_path:{account_id}"), photo_path],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn get_photo(&self, account_id: &str) -> Result<Option<PhotoRecord>, CoreError> {
@@ -794,51 +954,63 @@ impl Store {
 
     // --------------------------------------------------------------- wipe
 
-    /// Delete cached portal data and chat history for an account but keep the
-    /// account row and global settings.
-    pub fn clear_account_data(&self, account_id: &str) -> Result<(), CoreError> {
-        let db = self.db();
-        db.execute(
+    fn clear_account_data_tx(
+        tx: &rusqlite::Transaction<'_>,
+        account_id: &str,
+    ) -> Result<(), CoreError> {
+        tx.execute(
             "DELETE FROM snapshots WHERE account_id = ?1",
             params![account_id],
         )?;
-        db.execute(
+        tx.execute(
             "DELETE FROM section_status WHERE account_id = ?1",
             params![account_id],
         )?;
-        db.execute(
+        tx.execute(
             "DELETE FROM photos WHERE account_id = ?1",
             params![account_id],
         )?;
-        db.execute(
+        tx.execute(
             "DELETE FROM chat_messages WHERE conversation_id IN (SELECT id FROM chat_conversations WHERE account_id = ?1)",
             params![account_id],
         )?;
-        db.execute(
+        tx.execute(
             "DELETE FROM chat_conversations WHERE account_id = ?1",
             params![account_id],
         )?;
-        db.execute(
+        tx.execute(
             "DELETE FROM meta WHERE key = ?1",
             params![format!("photo_path:{account_id}")],
         )?;
         Ok(())
     }
 
+    /// Delete cached portal data and chat history for an account but keep the
+    /// account row and global settings.
+    pub fn clear_account_data(&self, account_id: &str) -> Result<(), CoreError> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        Self::clear_account_data_tx(&tx, account_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Delete every cached portal datum and chat for all accounts (keeps
     /// global settings).
     pub fn clear_all_account_data(&self) -> Result<(), CoreError> {
-        let db = self.db();
-        db.execute("DELETE FROM chat_messages", [])?;
-        db.execute("DELETE FROM chat_conversations", [])?;
-        db.execute("DELETE FROM snapshots", [])?;
-        db.execute("DELETE FROM section_status", [])?;
-        db.execute("DELETE FROM photos", [])?;
-        db.execute("DELETE FROM accounts", [])?;
-        db.execute(
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute("DELETE FROM chat_messages", [])?;
+        tx.execute("DELETE FROM chat_conversations", [])?;
+        tx.execute("DELETE FROM snapshots", [])?;
+        tx.execute("DELETE FROM section_status", [])?;
+        tx.execute("DELETE FROM photos", [])?;
+        tx.execute("DELETE FROM accounts", [])?;
+        tx.execute(
             "DELETE FROM meta WHERE key = 'last_account_id' OR key LIKE 'photo_path:%'",
             [],
         )?;
+        tx.commit()?;
         Ok(())
     }
 }
@@ -851,4 +1023,176 @@ fn map_conversation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
         created_at: row.get(3)?,
         updated_at: row.get(4)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_db() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cit.db");
+        (dir, path)
+    }
+
+    #[test]
+    fn fresh_database_migrates_to_latest_version() {
+        assert_eq!(
+            MIGRATIONS.last().map(|m| m.version),
+            Some(SCHEMA_VERSION),
+            "SCHEMA_VERSION must match the latest migration"
+        );
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        store.meta_set("k", "v").unwrap();
+        assert_eq!(store.meta_get("k").unwrap().as_deref(), Some("v"));
+    }
+
+    #[test]
+    fn existing_unversioned_database_is_upgraded_without_data_loss() {
+        let (_dir, path) = temp_db();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(INITIAL_SCHEMA).unwrap();
+            assert_eq!(schema_version_of(&conn).unwrap(), 0);
+            conn.execute("INSERT INTO meta(key, value) VALUES ('old', 'kept')", [])
+                .unwrap();
+            conn.execute(
+                "INSERT INTO accounts(account_id, student_id, display_name, created_at, last_used_at)
+                 VALUES ('acc_legacy', '1', 'Legacy', 10, 20)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO snapshots(account_id, section, payload_json, schema_version, fetched_at, content_hash)
+                 VALUES ('acc_legacy', 'dashboard', '{\"old\":true}', 1, 20, 'hash')",
+                [],
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(store.meta_get("old").unwrap().as_deref(), Some("kept"));
+        let account = store.get_account("acc_legacy").unwrap().unwrap();
+        assert_eq!(account.display_name, "Legacy");
+        let snap = store
+            .get_snapshot("acc_legacy", "dashboard")
+            .unwrap()
+            .unwrap();
+        assert_eq!(snap.payload_json, "{\"old\":true}");
+        // Re-opening is idempotent.
+        drop(store);
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(reopened.meta_get("old").unwrap().as_deref(), Some("kept"));
+    }
+
+    #[test]
+    fn ordered_migrations_apply_only_new_versions_and_preserve_data() {
+        let (_dir, path) = temp_db();
+        let mut conn = Connection::open(&path).unwrap();
+        conn.execute_batch(INITIAL_SCHEMA).unwrap();
+        conn.pragma_update(None, "user_version", 1i64).unwrap();
+        conn.execute("INSERT INTO meta(key, value) VALUES ('keep', 'yes')", [])
+            .unwrap();
+
+        let migrations = [
+            Migration {
+                version: 1,
+                sql: "CREATE TABLE should_not_run(x INTEGER);",
+            },
+            Migration {
+                version: 2,
+                sql:
+                    "CREATE TABLE v2_table(value TEXT); INSERT INTO v2_table(value) VALUES ('ok');",
+            },
+        ];
+        migrate_with(&mut conn, &migrations).unwrap();
+        assert_eq!(schema_version_of(&conn).unwrap(), 2);
+        let kept: String = conn
+            .query_row("SELECT value FROM meta WHERE key = 'keep'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, "yes");
+        let v2: String = conn
+            .query_row("SELECT value FROM v2_table", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v2, "ok");
+        // Calling again is a no-op.
+        migrate_with(&mut conn, &migrations).unwrap();
+        assert_eq!(schema_version_of(&conn).unwrap(), 2);
+    }
+
+    #[test]
+    fn failed_migration_rolls_back_and_keeps_previous_version() {
+        let (_dir, path) = temp_db();
+        let mut conn = Connection::open(&path).unwrap();
+        conn.execute_batch(INITIAL_SCHEMA).unwrap();
+        conn.pragma_update(None, "user_version", 1i64).unwrap();
+        conn.execute("INSERT INTO meta(key, value) VALUES ('safe', '1')", [])
+            .unwrap();
+
+        let bad = [
+            Migration {
+                version: 1,
+                sql: INITIAL_SCHEMA,
+            },
+            Migration {
+                version: 2,
+                sql: "CREATE TABLE partial_v2(x INTEGER); INSERT INTO missing_table VALUES (1);",
+            },
+        ];
+        assert!(migrate_with(&mut conn, &bad).is_err());
+        assert_eq!(schema_version_of(&conn).unwrap(), 1);
+        let partial_exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'partial_v2'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(partial_exists, 0, "failed migration must roll back fully");
+        let safe: String = conn
+            .query_row("SELECT value FROM meta WHERE key = 'safe'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(safe, "1");
+
+        // A failed first migration on a fresh DB leaves version 0 and no tables.
+        let mut fresh = Connection::open_in_memory().unwrap();
+        let bad_first = [Migration {
+            version: 1,
+            sql: "CREATE TABLE partial_v1(x INTEGER); INSERT INTO missing_table VALUES (1);",
+        }];
+        assert!(migrate_with(&mut fresh, &bad_first).is_err());
+        assert_eq!(schema_version_of(&fresh).unwrap(), 0);
+        let partial_exists: i64 = fresh
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'partial_v1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(partial_exists, 0);
+
+        // The database is usable after the failure once a valid migration runs.
+        let good = [Migration {
+            version: 1,
+            sql: INITIAL_SCHEMA,
+        }];
+        migrate_with(&mut fresh, &good).unwrap();
+        assert_eq!(schema_version_of(&fresh).unwrap(), 1);
+    }
+
+    #[test]
+    fn newer_database_schema_is_rejected() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_with(&mut conn, MIGRATIONS).unwrap();
+        conn.pragma_update(None, "user_version", 999i64).unwrap();
+        let err = migrate_with(&mut conn, MIGRATIONS).unwrap_err();
+        assert_eq!(err.code(), "storage");
+    }
 }
