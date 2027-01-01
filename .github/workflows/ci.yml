@@ -45,6 +45,10 @@ jobs:
         working-directory: ui
         run: npm run check
 
+      - name: Frontend tests
+        working-directory: ui
+        run: npm test
+
       - name: Frontend production build
         working-directory: ui
         run: npm run build

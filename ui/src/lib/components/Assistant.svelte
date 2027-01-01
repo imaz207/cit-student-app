@@ -3,6 +3,7 @@
   import { toApiError } from '../api';
   import { app } from '../stores/app.svelte';
   import { assistant } from '../stores/assistant.svelte';
+  import { privacyHint } from '../assistantPrivacy';
   import { formatRelativeShort, modelDisplayName, TOOL_LABELS } from '../format';
   import { renderMarkdown } from '../markdown';
   import type { Conversation } from '../types';
@@ -10,6 +11,10 @@
 
   /** `compact` renders the small floating dock version (no side panel). */
   let { compact = false }: { compact?: boolean } = $props();
+
+  const privacy = $derived(
+    privacyHint(assistant.settings.redactPersonal, assistant.settings.includeContact),
+  );
 
   const suggestions = [
     'ما هو جدول محاضراتي اليوم؟',
@@ -712,15 +717,10 @@
               <Icon name="info" size={13} /> المزوّد لا يدعم الأدوات — يعمل المساعد بوضع السياق
               المختصر.
             </span>
-          {:else if assistant.settings.redactPersonal}
-            <span class="hint-ok">
-              <Icon name="shield" size={13} /> البيانات الشخصية مخفية قبل الإرسال.
-            </span>
-          {:else}
-            <span class="hint-warn">
-              <Icon name="shield" size={13} /> إخفاء البيانات الشخصية متوقف.
-            </span>
           {/if}
+          <span class={privacy.kind === 'ok' ? 'hint-ok' : 'hint-warn'}>
+            <Icon name="shield" size={13} /> {privacy.text}
+          </span>
         </div>
       {/if}
     </footer>

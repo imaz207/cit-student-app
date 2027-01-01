@@ -393,6 +393,54 @@ fn contact_messages_fixture_is_parsed_and_shaped() {
 }
 
 #[test]
+fn contact_messages_keep_free_text_but_hide_structured_identity() {
+    let mut data = cached_from_fixtures();
+    let mut contact =
+        parse_contact(&read_fixture("contact-messages.html")).expect("contact messages");
+    let pii = "طالب تجريبي 999999999 student@example.com 0912345678";
+    contact.messages[0].from = "admin".into();
+    contact.messages[0].author = Some("طالب تجريبي".into());
+    contact.messages[0].body = format!("رسالة اختبار: {pii}");
+    contact.messages[0].meta = vec![format!("بواسطة {pii}")];
+    data.contact = Some(contact);
+
+    let today = day(2026, 12, 28);
+
+    // Contact is excluded by default even when the stored page contains PII.
+    let hidden = build_compact_context(&data, today, true, false);
+    let hidden_text = serde_json::to_string(&hidden).unwrap();
+    assert!(hidden.get("contact").is_none());
+    assert!(!hidden_text.contains("رسالة اختبار"));
+
+    // Opting in sends the contact free text as-is, while structured identity
+    // fields elsewhere stay redacted. This is the documented P2-01 policy.
+    let included = build_compact_context(&data, today, true, true);
+    let included_text = serde_json::to_string(&included).unwrap();
+    assert!(included.get("contact").is_some());
+    assert!(included_text.contains("رسالة اختبار"));
+    assert!(included_text.contains("طالب تجريبي 999999999"));
+    assert!(!included_text.contains("\"fullName\""));
+    assert!(!included_text.contains("\"studentId\""));
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let backend = Arc::new(RecordingBackend::new(data));
+    let off = engine_for(backend.clone(), today, true, false);
+    let out = rt.block_on(off.execute("get_contact_messages", &serde_json::json!({})));
+    assert!(!out.ok);
+    assert!(!out.data.to_string().contains("رسالة اختبار"));
+
+    let on = engine_for(backend, today, true, true);
+    let out = rt.block_on(on.execute("get_contact_messages", &serde_json::json!({})));
+    assert!(out.ok);
+    let text = out.data.to_string();
+    assert!(text.contains("رسالة اختبار"));
+    assert!(text.contains("student@example.com"));
+}
+
+#[test]
 fn compact_context_fits_budget_and_hides_identity_by_default() {
     let data = cached_from_fixtures();
     let today = day(2026, 12, 28);

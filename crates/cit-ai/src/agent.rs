@@ -690,6 +690,38 @@ mod tests {
     }
 
     #[test]
+    fn history_keeps_documented_contact_free_text_but_strips_identity_keys() {
+        let rows = vec![
+            row(
+                "assistant",
+                "",
+                None,
+                None,
+                Some(tool_call_meta(&[("c1", "get_contact_messages")])),
+            ),
+            row(
+                "tool",
+                r#"{"ok":true,"messages":[{"from":"admin","body":"راسلني على student@example.com"}],"profile":{"fullName":"طالب تجريبي","studentId":"999999999"}}"#,
+                Some("get_contact_messages"),
+                Some("c1"),
+                None,
+            ),
+        ];
+
+        let mapped = history_to_messages(&rows, true, false);
+        let content: Value = serde_json::from_str(mapped[1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            content["messages"][0]["body"],
+            "راسلني على student@example.com"
+        );
+        assert!(content["profile"].get("fullName").is_none());
+        assert!(content["profile"].get("studentId").is_none());
+
+        let open = history_to_messages(&rows, false, false);
+        assert!(open[1]["content"].as_str().unwrap().contains("طالب تجريبي"));
+    }
+
+    #[test]
     fn history_flushes_missing_tool_results_and_drops_orphans() {
         let rows = vec![
             row("user", "q1", None, None, None),
