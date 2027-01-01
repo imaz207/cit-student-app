@@ -24,6 +24,11 @@
 .PARAMETER NoCopy
   Do not copy the finished APK into release\v<version>\.
 
+.PARAMETER VerifyReleaseManifestOnly
+  Prepare the generated Android project, merge the universal release manifest
+  with Gradle and verify that cleartext traffic and backup are disabled, without
+  requiring signing keys or building an APK.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\android-build.ps1 -DebugBuild
   powershell -ExecutionPolicy Bypass -File scripts\android-build.ps1 -SkipChecks
@@ -32,7 +37,8 @@
 param(
     [switch]$DebugBuild,
     [switch]$SkipChecks,
-    [switch]$NoCopy
+    [switch]$NoCopy,
+    [switch]$VerifyReleaseManifestOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -81,7 +87,7 @@ function Add-LineIfMissing([string]$Path, [string]$Line) {
     }
 }
 
-function Assert-BackupDisabledManifest([string]$Path) {
+function Assert-SecureManifest([string]$Path, [string]$ExpectedCleartext) {
     if (-not (Test-Path -LiteralPath $Path)) { Stop-Build "Merged manifest not found: $Path" }
     $doc = New-Object System.Xml.XmlDocument
     $doc.LoadXml([IO.File]::ReadAllText($Path))
@@ -97,6 +103,47 @@ function Assert-BackupDisabledManifest([string]$Path) {
     if ($app.GetAttribute('dataExtractionRules', $ns) -notmatch 'data_extraction_rules') {
         Stop-Build "Manifest lacks dataExtractionRules: $Path"
     }
+    $cleartext = $app.GetAttribute('usesCleartextTraffic', $ns)
+    if ($cleartext -ne $ExpectedCleartext) {
+        Stop-Build "Manifest usesCleartextTraffic='$cleartext' (expected '$ExpectedCleartext'): $Path"
+    }
+}
+
+function Get-GradleBlock([string]$Text, [string]$Pattern, [string]$What) {
+    $m = [regex]::Match($Text, $Pattern)
+    if (-not $m.Success) {
+        Stop-Build "Could not find $What in app/build.gradle.kts (Android template shape changed)"
+    }
+    $open = $Text.IndexOf('{', $m.Index)
+    if ($open -lt 0) {
+        Stop-Build "Could not find opening brace for $What in app/build.gradle.kts"
+    }
+    $depth = 0
+    for ($i = $open; $i -lt $Text.Length; $i++) {
+        $ch = $Text[$i]
+        if ($ch -eq '{') {
+            $depth++
+        } elseif ($ch -eq '}') {
+            $depth--
+            if ($depth -eq 0) {
+                return @{ ContentStart = $open + 1; ContentEnd = $i }
+            }
+        }
+    }
+    Stop-Build "Could not find closing brace for $What in app/build.gradle.kts"
+}
+
+function Set-GradleManifestPlaceholder([string]$Text, [string]$Pattern, [string]$Value, [string]$Indent, [string]$What) {
+    $range = Get-GradleBlock $Text $Pattern $What
+    $block = $Text.Substring($range.ContentStart, $range.ContentEnd - $range.ContentStart)
+    $assignmentPattern = 'manifestPlaceholders\s*\[\s*"usesCleartextTraffic"\s*\]\s*=\s*"[^"]*"'
+    $assignmentLine = 'manifestPlaceholders["usesCleartextTraffic"] = "' + $Value + '"'
+    if ($block -match $assignmentPattern) {
+        $block = [regex]::Replace($block, $assignmentPattern, $assignmentLine)
+    } else {
+        $block = "`n" + $Indent + $assignmentLine + $block
+    }
+    return $Text.Substring(0, $range.ContentStart) + $block + $Text.Substring($range.ContentEnd)
 }
 
 # ------------------------------------------------------------ environment
@@ -167,7 +214,7 @@ if (-not $version) { Stop-Build 'Could not read the version from src-tauri\tauri
 Write-Host "CIT Student Android build - version $version" -ForegroundColor White
 
 # ------------------------------------------------------------------ checks
-if (-not $SkipChecks) {
+if (-not $SkipChecks -and -not $VerifyReleaseManifestOnly) {
     Write-Step 'Frontend type check (svelte-check)'
     Invoke-Checked { npm --prefix ui run check } 'svelte-check'
     Write-Step 'Workspace tests (cargo test)'
@@ -184,11 +231,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $androidDir 'app\build.gradle.kts'))
 Write-Step 'Preparing Android project (clean native libs, patches, icons)'
 # Remove stale native libraries from previous builds/flavors so a universal
 # APK never packages an old debug .so or an unintended ABI.
-$jniLibs = Join-Path $androidDir 'app\src\main\jniLibs'
-if (Test-Path -LiteralPath $jniLibs) {
-    Remove-Item -LiteralPath $jniLibs -Recurse -Force
+if (-not $VerifyReleaseManifestOnly) {
+    $jniLibs = Join-Path $androidDir 'app\src\main\jniLibs'
+    if (Test-Path -LiteralPath $jniLibs) {
+        Remove-Item -LiteralPath $jniLibs -Recurse -Force
+    }
+    New-Item -ItemType Directory -Force -Path $jniLibs | Out-Null
 }
-New-Item -ItemType Directory -Force -Path $jniLibs | Out-Null
 
 # 1. Gradle path check + Kotlin compiler in-process fallback.
 $gradleProps = Join-Path $androidDir 'gradle.properties'
@@ -244,6 +293,9 @@ $xmlResDir = Join-Path $androidDir 'app\src\main\res\xml'
 Write-Utf8 (Join-Path $xmlResDir 'backup_rules.xml') $backupRulesXml
 Write-Utf8 (Join-Path $xmlResDir 'data_extraction_rules.xml') $dataExtractionRulesXml
 $manifestPath = Join-Path $androidDir 'app\src\main\AndroidManifest.xml'
+if (-not (Test-Path -LiteralPath $manifestPath)) {
+    Stop-Build "Android manifest not found: $manifestPath"
+}
 if (Test-Path -LiteralPath $manifestPath) {
     $manifestText = [IO.File]::ReadAllText($manifestPath)
     $manifestAttrs = @(
@@ -259,6 +311,14 @@ if (Test-Path -LiteralPath $manifestPath) {
             if ($tag -notmatch ('\b' + [regex]::Escape($attr.Name) + '\s*=')) {
                 $tag = $tag -replace '\s*>$', ("`n        " + $attr.Name + '="' + $attr.Value + '">')
             }
+        }
+        # Cleartext is controlled per build type via the Gradle placeholder
+        # (false for release, true for debug), never hardcoded in the source
+        # manifest.
+        if ($tag -match 'android:usesCleartextTraffic\s*=') {
+            $tag = [regex]::Replace($tag, 'android:usesCleartextTraffic\s*=\s*"[^"]*"', 'android:usesCleartextTraffic="${usesCleartextTraffic}"')
+        } else {
+            $tag = $tag -replace '\s*>$', ("`n        " + 'android:usesCleartextTraffic="${usesCleartextTraffic}"' + '>')
         }
         return $tag
     })
@@ -292,6 +352,18 @@ if (Test-Path -LiteralPath $buildTask) {
 
 # 4. Release signing via environment variables (no secrets in the repo).
 $appGradle = Join-Path $androidDir 'app\build.gradle.kts'
+if (-not (Test-Path -LiteralPath $appGradle)) {
+    Stop-Build "Android Gradle file not found: $appGradle"
+}
+# Cleartext HTTP is disabled for release and enabled only for debug builds.
+# The generated project is gitignored, so enforce the manifest placeholders
+# on every build.
+$ag = [IO.File]::ReadAllText($appGradle)
+$agBeforeCleartext = $ag
+$ag = Set-GradleManifestPlaceholder $ag '(?m)^[ \t]*defaultConfig[ \t]*\{' 'false' '        ' 'defaultConfig block'
+$ag = Set-GradleManifestPlaceholder $ag '(?m)^[ \t]*getByName\("debug"\)[ \t]*\{' 'true' '            ' 'debug buildType block'
+if ($ag -ne $agBeforeCleartext) { Write-Utf8 $appGradle $ag }
+
 if (Test-Path -LiteralPath $appGradle) {
     $ag = [IO.File]::ReadAllText($appGradle)
     if ($ag -notmatch 'CIT_ANDROID_KEYSTORE') {
@@ -448,6 +520,27 @@ New-Item -ItemType Directory -Force -Path $v31Night | Out-Null
 Write-Utf8 (Join-Path $v31 'themes.xml') $themeV31
 Write-Utf8 (Join-Path $v31Night 'themes.xml') $themeV31
 
+if ($VerifyReleaseManifestOnly) {
+    Write-Step 'Verifying universal release merged manifest (cleartext and backup disabled)'
+    Push-Location $androidDir
+    try {
+        Invoke-Checked { .\gradlew.bat :app:processUniversalReleaseManifest --no-daemon } 'Gradle processUniversalReleaseManifest'
+    } finally {
+        Pop-Location
+    }
+    $releaseManifestRoot = Join-Path $androidDir 'app\build\intermediates\merged_manifests'
+    $releaseManifest = Get-ChildItem -LiteralPath $releaseManifestRoot -Recurse -Filter 'AndroidManifest.xml' -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -like '*universalRelease*' } |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+    if (-not $releaseManifest) {
+        Stop-Build "No universalRelease merged manifest found under $releaseManifestRoot"
+    }
+    Assert-SecureManifest $releaseManifest.FullName 'false'
+    Write-Host ("  OK: " + $releaseManifest.FullName)
+    exit 0
+}
+
 # ----------------------------------------------------------------- signing
 $keystore = Join-Path $env:USERPROFILE '.android\cit-student-release.jks'
 $passwordFile = Join-Path $env:USERPROFILE '.android\cit-student-keystore-password.txt'
@@ -475,14 +568,16 @@ try {
 
 $profileDir = if ($DebugBuild) { 'debug' } else { 'release' }
 $profilePattern = if ($DebugBuild) { '*Debug*' } else { '*Release*' }
+$expectedCleartext = if ($DebugBuild) { 'true' } else { 'false' }
 $apk = Join-Path $androidDir ("app\build\outputs\apk\universal\$profileDir\app-universal-$profileDir.apk")
 if (-not (Test-Path -LiteralPath $apk)) {
     Stop-Build "APK not found at $apk"
 }
 
 # Verify the freshly merged + packaged manifests (not just the source
-# manifest) disable Android backup and device transfer.
-Write-Step 'Verifying freshly merged manifest backup settings'
+# manifest) disable Android backup/device transfer and set the expected
+# cleartext policy.
+Write-Step 'Verifying freshly merged manifest backup and cleartext settings'
 foreach ($manifestRootName in @('merged_manifests', 'packaged_manifests')) {
     $manifestRoot = Join-Path $androidDir ("app\build\intermediates\" + $manifestRootName)
     $freshManifest = Get-ChildItem -LiteralPath $manifestRoot -Recurse -Filter 'AndroidManifest.xml' -ErrorAction SilentlyContinue |
@@ -495,7 +590,7 @@ foreach ($manifestRootName in @('merged_manifests', 'packaged_manifests')) {
     # Gradle may legitimately skip the manifest-merger task on incremental
     # builds when the source manifest content is unchanged, so validate the
     # generated merged/packaged output rather than relying on its mtime.
-    Assert-BackupDisabledManifest $freshManifest.FullName
+    Assert-SecureManifest $freshManifest.FullName $expectedCleartext
     Write-Host ("  OK: " + $freshManifest.FullName)
 }
 
@@ -540,6 +635,9 @@ try {
             }
             if ($xmltree -notmatch 'android:dataExtractionRules\([^)]*\)=@0x[0-9a-fA-F]+') {
                 Stop-Build 'APK manifest lacks dataExtractionRules'
+            }
+            if ($xmltree -notmatch ('android:usesCleartextTraffic\([^)]*\)=' + $expectedCleartext)) {
+                Stop-Build "APK manifest does not set usesCleartextTraffic=$expectedCleartext"
             }
         }
     }

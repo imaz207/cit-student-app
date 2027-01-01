@@ -120,6 +120,10 @@ jobs:
         shell: pwsh
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-build.ps1 -DebugBuild -SkipChecks -NoCopy
 
+      - name: Verify release merged manifest disables cleartext traffic
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-build.ps1 -VerifyReleaseManifestOnly -SkipChecks
+
       - name: Kotlin compile and Android lint (app + plugin)
         shell: pwsh
         run: |
