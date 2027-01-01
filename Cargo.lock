@@ -641,7 +641,7 @@ name = "cit-core"
 version = "1.4.0"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "hex",
  "keyring",
@@ -680,7 +680,7 @@ version = "1.4.0"
 dependencies = [
  "argon2",
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "cit-ai",
  "cit-core",
