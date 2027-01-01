@@ -159,6 +159,7 @@ export class PreferencesStore {
     if (!this.checkUpdates) return;
     try {
       const info = await api.checkUpdate();
+      if (!this.checkUpdates) return;
       this.updateInfo = info.available ? info : null;
     } catch {
       /* offline / rate-limited / disabled: nothing to show */

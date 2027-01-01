@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -149,13 +150,22 @@ class PdfPreviewActivity : AppCompatActivity() {
                 for (index in 0 until count) {
                     if (isFinishing || isDestroyed) break
                     val page = renderer.openPage(index)
-                    val height = ((renderWidth.toFloat() / page.width) * page.height).toInt().coerceAtLeast(1)
-                    val bitmap = Bitmap.createBitmap(renderWidth, height, Bitmap.Config.ARGB_8888)
+                    var width = renderWidth
+                    var height = ((width.toFloat() / page.width) * page.height).toInt().coerceAtLeast(1)
+                    val maxHeight = 6000
+                    if (height > maxHeight) {
+                        height = maxHeight
+                        width = ((height.toFloat() / page.height) * page.width).toInt().coerceAtLeast(1)
+                    }
+                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     bitmap.eraseColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     page.close()
                     runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (isFinishing || isDestroyed) {
+                            bitmap.recycle()
+                            return@runOnUiThread
+                        }
                         val image = ImageView(this).apply {
                             setImageBitmap(bitmap)
                             adjustViewBounds = true
@@ -211,6 +221,17 @@ class PdfPreviewActivity : AppCompatActivity() {
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
+
+    override fun onPause() {
+        // Protect the recents preview of the rendered PDF while backgrounded.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
 
     override fun onDestroy() {
         worker?.interrupt()

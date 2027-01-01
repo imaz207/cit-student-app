@@ -145,9 +145,15 @@ export class AiSettingsDraft {
     void (async () => {
       try {
         const has = await api.assistantHasApiKey(pid);
-        if (this.draft.providerId.trim() === pid) this.keyExists = has;
+        if (this.draft.providerId.trim() === pid) {
+          this.keyExists = has;
+        } else if (this.#keyCheckProvider === pid) {
+          // Provider changed while this request was in flight: allow a fresh
+          // check if the user switches back later.
+          this.#keyCheckProvider = '';
+        }
       } catch {
-        /* ignore: treat as unknown / not stored */
+        if (this.#keyCheckProvider === pid) this.#keyCheckProvider = '';
       }
     })();
   };
@@ -183,6 +189,8 @@ export class AiSettingsDraft {
       this.draft.model = p.defaultModel;
       this.draft.models = [];
       this.draft.supportsTools = null;
+      this.keyExists = false;
+      this.#keyCheckProvider = '';
     }
     this.manualModel = false;
     this.modelPickerOpen = false;

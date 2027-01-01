@@ -141,10 +141,11 @@
         />
       </div>
       {#if categories.length > 1}
-        <div class="ann-cats" role="radiogroup" aria-label="تصنيف الإعلانات">
+        <div class="ann-cats" role="group" aria-label="تصنيف الإعلانات">
           <button
             type="button"
             class={{ 'ann-cat': true, active: category === 'all' }}
+            aria-pressed={category === 'all'}
             onclick={() => (category = 'all')}
           >
             الكل
@@ -153,6 +154,7 @@
             <button
               type="button"
               class={{ 'ann-cat': true, active: category === cat }}
+              aria-pressed={category === cat}
               onclick={() => (category = cat)}
             >
               {cat}

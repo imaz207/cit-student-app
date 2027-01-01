@@ -207,11 +207,17 @@ pub async fn print_ready(
             .run_async::<serde_json::Value>("renderPdf", payload)
             .await
         {
-            Ok(_) => Ok(Some(PdfResult {
-                path: target.path.to_string_lossy().to_string(),
-                file_name: target.file_name,
-                section: target.section,
-            })),
+            Ok(_) => {
+                if let Err(err) = ensure_pdf_unlocked(&state) {
+                    let _ = std::fs::remove_file(&target.path);
+                    return Err(err);
+                }
+                Ok(Some(PdfResult {
+                    path: target.path.to_string_lossy().to_string(),
+                    file_name: target.file_name,
+                    section: target.section,
+                }))
+            }
             Err(message) => {
                 let _ = std::fs::remove_file(&target.path);
                 Err(AppError::new(
@@ -368,6 +374,12 @@ pub async fn export_pdf_inner(
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     {
         let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() {
+            return Err(AppError::new(
+                "busy",
+                "هناك عملية تصدير قيد التنفيذ. انتظر اكتمالها.",
+            ));
+        }
         *slot = Some(PrintSlot {
             token: token.clone(),
             notify: Some(tx),
@@ -407,10 +419,16 @@ pub async fn export_pdf_inner(
     if !matches!(ready, Ok(Ok(()))) {
         clear_print_slot(state, &token);
         let _ = window.close();
+        ensure_pdf_unlocked(state)?;
         return Err(AppError::new(
             "pdf_failed",
             "تعذّر تجهيز مستند PDF. حاول مرة أخرى.",
         ));
+    }
+    // The app may have been locked while the hidden document was loading.
+    if let Err(err) = ensure_pdf_unlocked(state) {
+        let _ = window.close();
+        return Err(err);
     }
 
     let term = startup
@@ -451,6 +469,11 @@ pub async fn export_pdf_inner(
 
     match outcome {
         Ok(()) if path.exists() => {
+            if let Err(err) = ensure_pdf_unlocked(state) {
+                // Locked while printing: never leave a sensitive export behind.
+                let _ = std::fs::remove_file(&path);
+                return Err(err);
+            }
             let file_name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())

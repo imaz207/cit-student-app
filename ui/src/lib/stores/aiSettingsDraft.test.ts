@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../api';
 import { assistant, defaultAiSettings } from './assistant.svelte';
 import { AiSettingsDraft, cloneSettings } from './aiSettingsDraft.svelte';
 
 afterEach(() => {
   assistant.reset();
+  vi.restoreAllMocks();
 });
 
 describe('AiSettingsDraft', () => {
@@ -90,5 +92,35 @@ describe('AiSettingsDraft', () => {
     expect(draft.modelPickerOpen).toBe(false);
     picker.remove();
     outside.remove();
+  });
+
+  it('rechecks a stored key after its provider response became stale', async () => {
+    assistant.settings = defaultAiSettings();
+    const draft = new AiSettingsDraft();
+    draft.loaded = true;
+    draft.draft.providerId = 'p1';
+
+    let resolveFirst!: (value: boolean) => void;
+    const first = new Promise<boolean>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const spy = vi.spyOn(api, 'assistantHasApiKey')
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce(true);
+
+    draft.checkStoredKey();
+    expect(spy).toHaveBeenCalledWith('p1');
+    draft.draft.providerId = 'p2';
+    resolveFirst(true);
+    await first;
+    await Promise.resolve();
+    expect(draft.keyExists).toBe(false);
+
+    draft.draft.providerId = 'p1';
+    draft.checkStoredKey();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(draft.keyExists).toBe(true);
   });
 });

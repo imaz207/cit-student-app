@@ -122,6 +122,8 @@
     };
   });
 
+  let destroyed = false;
+
   onMount(() => {
     void (async () => {
       try {
@@ -140,15 +142,19 @@
           showPhoto = true;
         }
         cached = await api.getCached();
+        if (destroyed) return;
       } catch {
+        if (destroyed) return;
         error = 'تعذّر تحميل البيانات لإنشاء المستند.';
       }
       await tick();
+      if (destroyed) return;
       try {
         await document.fonts.ready;
       } catch {
         /* ignore */
       }
+      if (destroyed) return;
       await Promise.all(
         Array.from(document.images).map((img) =>
           img.complete
@@ -159,8 +165,10 @@
               }),
         ),
       );
+      if (destroyed) return;
       ready = true;
       await tick();
+      if (destroyed) return;
       // Wait until the browser has painted the ready document before printing.
       if (android && typeof requestAnimationFrame === 'function') {
         await new Promise<void>((resolve) =>
@@ -168,13 +176,15 @@
         );
       }
       await new Promise((resolve) => setTimeout(resolve, android ? 260 : 100));
+      if (destroyed) return;
       if (android) {
         try {
           const res = await api.printReady(token);
+          if (destroyed) return;
           if (res) onDone?.(res);
           else onError?.('تعذّر إنشاء ملف PDF. حاول مرة أخرى.');
         } catch (e) {
-          onError?.(toApiError(e).message);
+          if (!destroyed) onError?.(toApiError(e).message);
         }
       } else {
         try {
@@ -187,6 +197,7 @@
   });
 
   onDestroy(() => {
+    destroyed = true;
     for (const el of [document.documentElement, document.body]) {
       el.classList.remove('print-mode', 'print-dark', 'print-light');
     }
