@@ -30,7 +30,7 @@ chrono.workspace = true
 reqwest.workspace = true
 url.workspace = true
 argon2 = "0.5"
-base64 = "0.22"
+base64 = "0.23"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
