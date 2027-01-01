@@ -9,7 +9,7 @@
 (<https://cit.edu.ly>)، ويتضمّن مساعداً ذكياً يتصل بمزوّد متوافق مع OpenAI بمفتاح المستخدم الخاص.
 
 مبني بـ Rust وTauri 2 وSvelte 5، ويعمل على Windows 10/11 (x64) وأندرويد 8.0 أو أحدث (API 24+،
-معماريات arm64-v8a وarmeabi-v7a وx86_64).
+معماريات arm64-v8a وarmeabi-v7a وx86_64)، مع **Android System WebView 111 أو أحدث** (Chromium 111).
 
 ## المزايا
 
@@ -139,7 +139,8 @@
 - **نسخة Windows المحمولة** (`CIT-Student_<الإصدار>_x64-portable.exe`): ملف تنفيذي واحد بلا تثبيت.
 - **تطبيق أندرويد** (`CIT-Student_<الإصدار>_universal.apk`): ملف APK عالمي واحد لمعماريات
   `arm64-v8a` و`armeabi-v7a` و`x86_64`، موقّع بمفتاح المشروع المحلي، وأدنى إصدار مدعوم Android 8.0
-  (API 24). التوزيع عبر GitHub Releases فقط (غير منشور على Google Play).
+  (API 24) مع Android System WebView 111 أو أحدث. التوزيع عبر GitHub Releases فقط (غير منشور على
+  Google Play).
 - **`SHA256SUMS.txt`**: بصمات SHA-256 للملفات الثلاثة.
 
 **متطلبات Windows**: Windows 10 أو 11 (x64)، وWebView2 (متوفر افتراضياً في Windows 11 ومعظم أجهزة
@@ -150,7 +151,9 @@ Windows 10، ويثبّته المثبّت تلقائياً عند الحاجة)
 أول تشغيل. اضغط «مزيد من المعلومات» ثم «التشغيل على أي حال».
 
 **تثبيت أندرويد**: نزّل ملف APK من صفحة Releases، واسمح بتثبيت التطبيقات من هذا المصدر عند طلب
-النظام (تثبيت يدوي خارج المتجر). حدّث التطبيق بتثبيت APK أحدث فوقه دون حذف بياناتك.
+النظام (تثبيت يدوي خارج المتجر). يتطلّب التطبيق **Android System WebView 111 أو أحدث**؛ إن كان
+مكوّن عرض النظام قديماً يعرض التطبيق شاشة توضيحية تطلب تحديثه من Google Play. حدّث التطبيق بتثبيت
+APK أحدث فوقه دون حذف بياناتك.
 
 ## الاستخدام
 
@@ -186,7 +189,7 @@ Windows 10، ويثبّته المثبّت تلقائياً عند الحاجة)
 
 ## البناء من المصدر
 
-**متطلبات Windows**: Windows 10/11 (x64)، Rust (stable، سلسلة أدوات MSVC)، Node.js 20 أو أحدث مع npm.
+**متطلبات Windows**: Windows 10/11 (x64)، Rust (stable، سلسلة أدوات MSVC)، Node.js 20.19 أو أحدث (أو 22.12+) مع npm.
 
 **متطلبات بناء أندرويد (اختياري)**: JDK 17، وAndroid SDK (platform 37 وbuild-tools حديث)، وNDK 29،
 وأهداف Rust لأندرويد، ومفتاح توقيع محلي من `scripts\android-keystore.ps1`. التفاصيل في
@@ -204,6 +207,7 @@ cargo build -p cit-cli
 cd ui
 npm ci
 npm run check          # svelte-check
+npm test               # اختبارات الواجهة (Vitest)
 npm run build          # يبني الواجهة إلى ui/dist
 
 # تشغيل للتطوير (نافذتان)
@@ -228,7 +232,8 @@ powershell -ExecutionPolicy Bypass -File scripts\android-build.ps1 -DebugBuild  
 (`NDK_HOME`)، أهداف Rust لأندرويد (`rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android`)،
 ومفتاح توقيع محلي يُنشأ مرة واحدة عبر `scripts\android-keystore.ps1` ويبقى خارج المستودع (انسخه
 واحتفظ به في مكان آمن؛ فقدانه يمنع تحديث التطبيق بنفس معرّفه). لا يحمل CI أي أسرار توقيع؛ CI
-للفحوصات فقط والبناء الموقّع يتم محلياً.
+للفحوصات فقط (ومنها اختبارات الواجهة، وبناء debug، والتحقق من بيان release الذي يمنع النص الصريح)،
+والبناء الموقّع يتم محلياً.
 
 تفاصيل المثبّت (NSIS، تثبيت للمستخدم الحالي بلا صلاحيات مدير، لغتا العربية والإنجليزية، WebView2
 bootstrapper مضمّن)، وبناء أندرويد وتوقيعه ونشره، والنشر على GitHub، واختبار الحزمة:

@@ -200,6 +200,7 @@
   32)، `USE_EXACT_ALARM`. لا توجد أذونات موقع أو جهات اتصال أو تخزين عام. العامل الخلفي
   (WorkManager) يعمل بلا واجهة، يقرأ قاعدة البيانات الخاصة مباشرة، ويكتب النتائج (إشعارات/جدولة)
   عبر Kotlin؛ نصوصه عامة ولا تحوي بيانات طالب.
+- **منع النص الصريح (Cleartext)**: `android:usesCleartextTraffic` يُضبط عبر placeholder في Gradle: `false` لنسخة الإصدار و`true` لتصحيح التطوير فقط. `scripts/android-build.ps1` يفرض الإعداد على المشروع المولّد ويتحقق من البيان المدمج/المحزوم وAPK، وCI يتحقق من بيان `universalRelease` (false) دون الحاجة إلى مفتاح توقيع.
 - **واجهة أندرويد الأصلية**: `PdfPreviewActivity` (غير مُصدَّرة) تعرض PDF عبر `PdfRenderer`،
   و`ReminderReceiver` (غير مُصدَّر) ينشر الإشعارات، و`BootReceiver` يعيد الجدولة عند الإقلاع
   وتغيّر الوقت/المنطقة، و`FileProvider` التطبيق يشارك ملفات `cit-exports` الخاصة فقط بصلاحية

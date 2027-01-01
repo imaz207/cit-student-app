@@ -13,7 +13,7 @@
 
 ## بيئة التطوير
 
-**المتطلبات**: Windows 10/11 (x64)، Rust (stable، سلسلة أدوات MSVC)، Node.js 20+ مع npm.
+**المتطلبات**: Windows 10/11 (x64)، Rust (stable، سلسلة أدوات MSVC)، Node.js 20.19+ (أو 22.12+) مع npm.
 لعمل أندرويد يلزم أيضاً JDK 17 وAndroid SDK/NDK 29 وفق [docs/PACKAGING.md](docs/PACKAGING.md).
 
 ```powershell
@@ -26,10 +26,12 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 npm run check
+npm test
 npm run build
 ```
 
-قبل إرسال أي تغيير، شغّل الفحوصات أعلاه وتأكد من نجاحها (تُشغَّل نفس الفحوصات تلقائياً في CI).
+قبل إرسال أي تغيير، شغّل الفحوصات أعلاه وتأكد من نجاحها (تُشغَّل نفس الفحوصات تلقائياً في CI،
+إضافة إلى بناء Android Debug وKotlin lint والتحقق من بيان release الذي يمنع النص الصريح).
 
 ## تشغيل التطبيق أثناء التطوير
 

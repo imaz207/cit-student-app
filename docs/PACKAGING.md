@@ -11,7 +11,7 @@
 | --- | --- |
 | `CIT-Student_<version>_x64-setup.exe` | مثبّت NSIS للمستخدم الحالي، بلا حاجة لصلاحيات مدير |
 | `CIT-Student_<version>_x64-portable.exe` | نسخة محمولة: نفس الملف التنفيذي مع الواجهة المضمّنة، بلا تثبيت |
-| `CIT-Student_<version>_universal.apk` | تطبيق أندرويد (Android 8.0+ / API 24+) لمعماريات arm64-v8a وarmeabi-v7a وx86_64، موقّع محلياً |
+| `CIT-Student_<version>_universal.apk` | تطبيق أندرويد (Android 8.0+ / API 24+ مع Android System WebView 111+) لمعماريات arm64-v8a وarmeabi-v7a وx86_64، موقّع محلياً |
 | `SHA256SUMS.txt` | بصمات SHA-256 لكل ملفات الإصدار |
 
 تبقى نسخة Tauri الخام أيضاً في `target\release\` و`target\release\bundle\nsis\`، وAPK الخام في
@@ -59,7 +59,7 @@ npm run tauri -- build
 
 ### المتطلبات (مرة واحدة)
 
-- **JDK 17** (`JAVA_HOME`) وNode.js 20+ وRust stable مع أهداف أندرويد:
+- **JDK 17** (`JAVA_HOME`) وNode.js 20.19+ (أو 22.12+) وRust stable مع أهداف أندرويد:
   `rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android`.
 - **Android SDK** (`ANDROID_HOME`): platform `android-37.0` وbuild-tools حديث (36/37) وقبول
   التراخيص (`sdkmanager --licenses`)، و**NDK 29** (`NDK_HOME`، مثل
@@ -95,16 +95,25 @@ npm run tauri -- build
      وتفادي كسر الاستدعاء بالانعكاس؛ التوفير في الحجم لا يستحق المخاطرة.
    - توليد أيقونات المشغّل (legacy مربعة ومستديرة + أيقونة تكيّفية للأندرويد 8+) وشاشة البداية
      من `src-tauri/icons/logo-1024.png`، وكتابة ألوان الشاشة (فاتح/داكن) وقوالب الثيمات.
+   - فرض `android:usesCleartextTraffic="${usesCleartextTraffic}"` في البيان، وضبط
+     `manifestPlaceholders` في Gradle بحيث تكون `false` لـ release و`true` لـ debug فقط، مع
+     فشل واضح إذا تغيّر قالب Tauri.
 4. يشغّل `tauri android build --apk --ci --target aarch64 armv7 x86_64` (أو `--debug --target
    x86_64` مع `-DebugBuild`)، فيبني Rust بـ LTO للمعماريات الثلاث ويلفّها في APK عالمي واحد
    باسم `app-universal-release.apk`.
 5. يتحقق عبر `aapt` من `minSdk = 24` ووجود المعماريات الثلاث فقط (بلا x86)، وعبر `apksigner`
-   من صحة التوقيع، ويطبع SHA-256، وينسخ APK إلى `release\v<version>\` (إلا مع `-NoCopy`).
+   من صحة التوقيع، ويتحقق من البيانات المدمجة/المحزومة وAPK من تعطيل النسخ الاحتياطي وقيمة
+   `usesCleartextTraffic` المتوقعة (false للإصدار، true لتصحيح التطوير)، ثم يطبع SHA-256، وينسخ
+   APK إلى `release\v<version>\` (إلا مع `-NoCopy`).
+6. الخيار `-VerifyReleaseManifestOnly` يدمج بيان universalRelease عبر Gradle ويتحقق من
+   `usesCleartextTraffic=false` وتعطيل النسخ الاحتياطي دون الحاجة إلى مفتاح توقيع؛ ويستدعيه CI
+   للتحقق من سياسة الإصدار رغم أن CI يبني debug فقط.
 
 ### التوقيع والتوزيع
 
-- التوقيع محلي فقط بمفتاح المشروع؛ سير عمل CI للفحوصات (svelte-check، cargo fmt/clippy/test)
-  ولا يحمل أي مفتاح ولا يبني حزمة موقّعة.
+- التوقيع محلي فقط بمفتاح المشروع؛ سير عمل CI للفحوصات (svelte-check، اختبارات Vitest،
+  cargo fmt/clippy/test، بناء debug وKotlin lint، والتحقق من بيان release) ولا يحمل أي مفتاح
+  ولا يبني حزمة موقّعة.
 - التوزيع عبر GitHub Releases فقط (لا Google Play)؛ يُثبَّت APK يدوياً مع السماح بالتثبيت من
   مصدر غير معروف، ويحدّث فوق الإصدار السابق دون فقدان البيانات.
 - اسم التطبيق على المشغّل `CIT Student`، والمعرّف `ly.edu.cit.student`، و`minSdkVersion` في
@@ -224,7 +233,9 @@ adb shell am start -n ly.edu.cit.student/.MainActivity
 
 قائمة الدخان لأندرويد:
 
-- تشغيل التطبيق بلا انهيار، اسم المشغّل `CIT Student`، أيقونة متكيّفة وشاشة بداية بهوية التطبيق.
+- تشغيل التطبيق بلا انهيار، اسم المشغّل `CIT Student`، أيقونة متكيّفة وشاشة بداية بهوية التطبيق،
+  وعدم ظهور شاشة بوابة WebView على WebView 111+ (تظهر شاشة عربية واضحة عند عدم دعم
+  `color-mix()` أو `100dvh`).
 - تسجيل الدخول/الحساب المحفوظ يظهر بيانات حقيقية من قاعدة SQLite المحلية، وتعمل شاشات الجوال
   (شريط سفلي 4 + المزيد، بطاقات الجدول اليومية، ورقة البحث السفلي، صفحات الإعدادات، المساعد
   بملء الشاشة مع درج المحادثات)، وزر الرجوع المنطقي.
