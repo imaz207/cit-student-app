@@ -73,21 +73,29 @@ jobs:
           cache-dependency-path: ui/package-lock.json
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
         shell: pwsh
         run: |
-          $answers = 1..50 | ForEach-Object { 'y' }
-          $answers | & sdkmanager --licenses
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools" "ndk;29.0.13846066"
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+          if (-not $sdk -or -not (Test-Path -LiteralPath $sdk)) { $sdk = 'C:\Android\android-sdk' }
+          if (-not (Test-Path -LiteralPath $sdk)) { throw 'Android SDK not found on runner' }
+          "ANDROID_HOME=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ANDROID_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $cmdline = Get-ChildItem (Join-Path $sdk 'cmdline-tools') -Directory |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'bin\sdkmanager.bat') } |
+            Sort-Object Name -Descending |
+            Select-Object -First 1
+          if (-not $cmdline) { throw 'sdkmanager not found in Android SDK' }
+          $sdkmanager = Join-Path $cmdline.FullName 'bin\sdkmanager.bat'
+          $answers = 1..100 | ForEach-Object { 'y' }
+          $answers | & $sdkmanager --licenses
+          & $sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools" "ndk;29.0.13846066"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Setup Rust with Android target
