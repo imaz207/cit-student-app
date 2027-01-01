@@ -111,6 +111,11 @@ npm run tauri -- build
 
 ### التوقيع والتوزيع
 
+- **أسرار التوقيع**: `scripts/android-build.ps1` يقبل `CIT_ANDROID_KEYSTORE` و`CIT_ANDROID_KS_PASS`
+  و`CIT_ANDROID_KEY_ALIAS` من البيئة (مناسب لأسرار CI) وإلا يقرأ الملفين المحليين تحت
+  `%USERPROFILE%\.android`. يرفض السكربت أي مسار مفتاح أو كلمة مرور داخل المستودع، و`scripts/android-keystore.ps1`
+  يقيّد صلاحيات الملفين للمستخدم الحالي قبل كتابة كلمة المرور. يفحص CI أيضاً عبر
+  `scripts/check-secrets.ps1` عدم وجود مفاتيح أو أسرار توقيع في الملفات المتتبَّعة.
 - التوقيع محلي فقط بمفتاح المشروع؛ سير عمل CI للفحوصات (svelte-check، اختبارات Vitest،
   cargo fmt/clippy/test، بناء debug وKotlin lint، والتحقق من بيان release) ولا يحمل أي مفتاح
   ولا يبني حزمة موقّعة.

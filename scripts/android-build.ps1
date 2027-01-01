@@ -544,13 +544,39 @@ if ($VerifyReleaseManifestOnly) {
 # ----------------------------------------------------------------- signing
 $keystore = Join-Path $env:USERPROFILE '.android\cit-student-release.jks'
 $passwordFile = Join-Path $env:USERPROFILE '.android\cit-student-keystore-password.txt'
-if (-not $DebugBuild) {
-    if (-not (Test-Path -LiteralPath $keystore) -or -not (Test-Path -LiteralPath $passwordFile)) {
-        Stop-Build 'Release keystore not found. Run scripts\android-keystore.ps1 first (and back up both files).'
+$prevKeystore = $env:CIT_ANDROID_KEYSTORE
+$prevKsPass = $env:CIT_ANDROID_KS_PASS
+$prevKeyAlias = $env:CIT_ANDROID_KEY_ALIAS
+
+function Assert-OutsideRepo([string]$Path, [string]$What) {
+    $full = [IO.Path]::GetFullPath($Path)
+    $rootFull = [IO.Path]::GetFullPath($root).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    if ($full.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) {
+        Stop-Build "$What must not be stored inside the repository."
     }
-    $env:CIT_ANDROID_KEYSTORE = $keystore
-    $env:CIT_ANDROID_KS_PASS = ([IO.File]::ReadAllText($passwordFile)).Trim()
-    $env:CIT_ANDROID_KEY_ALIAS = 'cit-student'
+}
+
+if (-not $DebugBuild) {
+    # Prefer signing secrets supplied by the environment (e.g. CI secrets);
+    # otherwise use the local files created by android-keystore.ps1.
+    if ($env:CIT_ANDROID_KEYSTORE -and $env:CIT_ANDROID_KS_PASS) {
+        if (-not (Test-Path -LiteralPath $env:CIT_ANDROID_KEYSTORE)) {
+            Stop-Build "CIT_ANDROID_KEYSTORE does not exist: $($env:CIT_ANDROID_KEYSTORE)"
+        }
+        Assert-OutsideRepo $env:CIT_ANDROID_KEYSTORE 'Signing keystore'
+        if (-not $env:CIT_ANDROID_KEY_ALIAS) { $env:CIT_ANDROID_KEY_ALIAS = 'cit-student' }
+    } else {
+        if (-not (Test-Path -LiteralPath $keystore) -or -not (Test-Path -LiteralPath $passwordFile)) {
+            Stop-Build 'Release keystore not found. Set CIT_ANDROID_KEYSTORE/CIT_ANDROID_KS_PASS or run scripts\android-keystore.ps1 first (and back up both files).'
+        }
+        Assert-OutsideRepo $keystore 'Signing keystore'
+        Assert-OutsideRepo $passwordFile 'Keystore password file'
+        $pass = ([IO.File]::ReadAllText($passwordFile)).Trim()
+        if (-not $pass) { Stop-Build "Keystore password file is empty: $passwordFile" }
+        $env:CIT_ANDROID_KEYSTORE = $keystore
+        $env:CIT_ANDROID_KS_PASS = $pass
+        $env:CIT_ANDROID_KEY_ALIAS = 'cit-student'
+    }
 }
 
 try {
@@ -561,9 +587,9 @@ try {
     Write-Step ("Building Android APK (" + ($(if ($DebugBuild) { 'debug' } else { 'release' })) + "; targets: " + ($targets -join ', ') + ")")
     Invoke-Checked { & node @cliArgs } 'tauri android build'
 } finally {
-    Remove-Item Env:CIT_ANDROID_KEYSTORE -ErrorAction SilentlyContinue
-    Remove-Item Env:CIT_ANDROID_KS_PASS -ErrorAction SilentlyContinue
-    Remove-Item Env:CIT_ANDROID_KEY_ALIAS -ErrorAction SilentlyContinue
+    if ($null -eq $prevKeystore) { Remove-Item Env:CIT_ANDROID_KEYSTORE -ErrorAction SilentlyContinue } else { $env:CIT_ANDROID_KEYSTORE = $prevKeystore }
+    if ($null -eq $prevKsPass) { Remove-Item Env:CIT_ANDROID_KS_PASS -ErrorAction SilentlyContinue } else { $env:CIT_ANDROID_KS_PASS = $prevKsPass }
+    if ($null -eq $prevKeyAlias) { Remove-Item Env:CIT_ANDROID_KEY_ALIAS -ErrorAction SilentlyContinue } else { $env:CIT_ANDROID_KEY_ALIAS = $prevKeyAlias }
 }
 
 $profileDir = if ($DebugBuild) { 'debug' } else { 'release' }

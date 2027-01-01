@@ -32,19 +32,36 @@ if (-not $keytool) {
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-# 40 characters, alphanumeric only, generated from the OS CSPRNG.
-$bytes = New-Object byte[] 40
-$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-$rng.Dispose()
+# 40 characters, alphanumeric only, generated from the OS CSPRNG with
+# rejection sampling to avoid modulo bias.
 $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 $chars = New-Object char[] 40
-for ($i = 0; $i -lt $chars.Length; $i++) {
-    $chars[$i] = $alphabet[$bytes[$i] % $alphabet.Length]
+$filled = 0
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+try {
+    while ($filled -lt $chars.Length) {
+        $bytes = New-Object byte[] 64
+        $rng.GetBytes($bytes)
+        foreach ($b in $bytes) {
+            if ($b -ge 248) { continue } # 62 * 4 = 248
+            $chars[$filled] = $alphabet[$b % $alphabet.Length]
+            $filled++
+            if ($filled -eq $chars.Length) { break }
+        }
+    }
+} finally {
+    $rng.Dispose()
 }
 $password = -join $chars
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+
+# Create the password file restricted to the current user before writing the
+# secret into it, so there is no window with inherited permissions.
+[IO.File]::WriteAllText($passwordFile, '', $utf8NoBom)
+& icacls $passwordFile /inheritance:r /grant:r "*$sid`:(F)" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Failed to restrict password file permissions.' }
 [IO.File]::WriteAllText($passwordFile, $password + "`n", $utf8NoBom)
 
 $env:CIT_ANDROID_KS_PASS = $password
@@ -66,9 +83,10 @@ finally {
 }
 
 # Restrict both files to the current user (SID avoids domain/name parsing issues).
-$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 & icacls $keystore /inheritance:r /grant:r "*$sid`:(F)" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Failed to restrict keystore permissions.' }
 & icacls $passwordFile /inheritance:r /grant:r "*$sid`:(F)" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Failed to restrict password file permissions.' }
 
 Write-Host "Keystore:     $keystore"
 Write-Host "Password file: $passwordFile"

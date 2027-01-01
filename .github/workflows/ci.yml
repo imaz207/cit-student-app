@@ -139,6 +139,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Verify no signing material is committed
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/check-secrets.ps1
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
