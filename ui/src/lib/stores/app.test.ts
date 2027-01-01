@@ -137,4 +137,32 @@ describe('AppStore async session race guards', () => {
     expect(app.pdfResult).toBeNull();
     expect(app.pdfBusy).toBe(false);
   });
+
+  it('reports failure and stays locked when resuming after PIN fails', async () => {
+    app.locked = true;
+    app.hasPin = true;
+    vi.spyOn(api, 'securityVerifyPin').mockResolvedValue({ hasPin: true, locked: false });
+    vi.spyOn(api, 'bootstrap').mockRejectedValue({
+      code: 'secret',
+      message: 'مخزن الأسرار غير متاح',
+    });
+    const result = await app.verifyPin('1234');
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toBeTruthy();
+    expect(app.locked).toBe(true);
+    expect(app.accountId).toBeNull();
+    expect(app.cached).toBeNull();
+  });
+
+  it('returns false when saving the study threshold became stale after lock', async () => {
+    const save = deferred<{ absenceThreshold: number }>();
+    vi.spyOn(api, 'studySettingsSet').mockReturnValue(save.promise);
+    app.accountId = 'acc_test';
+    const pending = app.setAbsenceThreshold(40);
+    app.lockLocal();
+    save.resolve({ absenceThreshold: 40 });
+    await expect(pending).resolves.toBe(false);
+    expect(app.study.absenceThreshold).toBe(25);
+  });
 });

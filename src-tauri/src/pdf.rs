@@ -57,6 +57,7 @@ pub struct PrintTarget {
     pub file_name: String,
     pub section: String,
     pub landscape: bool,
+    pub account_id: String,
 }
 
 fn section_label(section: &str) -> &'static str {
@@ -151,6 +152,21 @@ fn ensure_pdf_unlocked(state: &AppState) -> Result<(), AppError> {
     crate::commands::ensure_unlocked(state)
 }
 
+/// An export may only complete for the account that started it, while
+/// unlocked. Logging out, switching accounts or forgetting the account must
+/// never write that account's data to a PDF.
+fn ensure_export_account(state: &AppState, account_id: &str) -> Result<(), AppError> {
+    ensure_pdf_unlocked(state)?;
+    let current = state.cit.startup_state()?.account_id;
+    if current.as_deref() != Some(account_id) {
+        return Err(AppError::new(
+            "no_account",
+            "لم يعد الحساب الذي بدأ التصدير نشطاً. سجّل الدخول ثم أعد المحاولة.",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(not(target_os = "android"))]
 fn clear_print_slot(state: &AppState, token: &str) {
     let mut slot = state.print_ready.lock().unwrap_or_else(|e| e.into_inner());
@@ -208,7 +224,7 @@ pub async fn print_ready(
             .await
         {
             Ok(_) => {
-                if let Err(err) = ensure_pdf_unlocked(&state) {
+                if let Err(err) = ensure_export_account(&state, &target.account_id) {
                     let _ = std::fs::remove_file(&target.path);
                     return Err(err);
                 }
@@ -263,12 +279,12 @@ pub async fn begin_export_pdf(
             ));
         }
         let startup = state.cit.startup_state()?;
-        if startup.account_id.is_none() {
+        let Some(account_id) = startup.account_id.clone() else {
             return Err(AppError::new(
                 "no_account",
                 "لا يوجد حساب محفوظ. سجّل الدخول أولاً.",
             ));
-        }
+        };
         let term = startup
             .cached
             .as_ref()
@@ -290,6 +306,7 @@ pub async fn begin_export_pdf(
             file_name,
             section: section.clone(),
             landscape: section == "timetable",
+            account_id,
         };
         let token = uuid::Uuid::new_v4().to_string();
         {
@@ -363,12 +380,12 @@ pub async fn export_pdf_inner(
         ));
     }
     let startup = state.cit.startup_state()?;
-    if startup.account_id.is_none() {
+    let Some(account_id) = startup.account_id.clone() else {
         return Err(AppError::new(
             "no_account",
             "لا يوجد حساب محفوظ. سجّل الدخول أولاً.",
         ));
-    }
+    };
 
     let token = uuid::Uuid::new_v4().to_string();
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
@@ -425,8 +442,8 @@ pub async fn export_pdf_inner(
             "تعذّر تجهيز مستند PDF. حاول مرة أخرى.",
         ));
     }
-    // The app may have been locked while the hidden document was loading.
-    if let Err(err) = ensure_pdf_unlocked(state) {
+    // The app may have been locked or signed out while the document loaded.
+    if let Err(err) = ensure_export_account(state, &account_id) {
         let _ = window.close();
         return Err(err);
     }
@@ -469,8 +486,9 @@ pub async fn export_pdf_inner(
 
     match outcome {
         Ok(()) if path.exists() => {
-            if let Err(err) = ensure_pdf_unlocked(state) {
-                // Locked while printing: never leave a sensitive export behind.
+            if let Err(err) = ensure_export_account(state, &account_id) {
+                // Locked/signed out while printing: never leave a sensitive
+                // export behind.
                 let _ = std::fs::remove_file(&path);
                 return Err(err);
             }
@@ -714,6 +732,44 @@ mod tests {
         assert!(ensure_pdf_unlocked(&locked).is_err());
         let unlocked = test_state(false);
         assert!(ensure_pdf_unlocked(&unlocked).is_ok());
+    }
+
+    #[test]
+    fn cancelling_pending_print_removes_reserved_target() {
+        let state = test_state(false);
+        let path =
+            std::env::temp_dir().join(format!("cit-cancel-print-{}.pdf", uuid::Uuid::new_v4()));
+        std::fs::write(&path, b"%PDF-1.4").unwrap();
+        *state.print_ready.lock().unwrap() = Some(PrintSlot {
+            token: "token-1".into(),
+            notify: None,
+            target: Some(PrintTarget {
+                path: path.clone(),
+                file_name: "file.pdf".into(),
+                section: "dashboard".into(),
+                landscape: false,
+                account_id: "acc_test".into(),
+            }),
+        });
+        state.cancel_pending_print();
+        assert!(!path.exists());
+        assert!(state.print_ready.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn export_requires_unlocked_active_account() {
+        let locked = test_state(true);
+        assert_eq!(
+            ensure_export_account(&locked, "acc_test").unwrap_err().code,
+            "locked"
+        );
+        let unlocked = test_state(false);
+        assert_eq!(
+            ensure_export_account(&unlocked, "acc_test")
+                .unwrap_err()
+                .code,
+            "no_account"
+        );
     }
 
     #[test]

@@ -297,6 +297,7 @@ pub async fn sync_now(
 pub async fn logout(state: State<'_, AppState>) -> Result<(), AppError> {
     ensure_unlocked(&state)?;
     state.cancel_active_turn();
+    state.cancel_pending_print();
     // Serialise with login/sync so signing out cannot race an in-flight sync.
     let _guard = crate::state::sync_lock().lock().await;
     state.cit.sign_out().await?;
@@ -321,6 +322,7 @@ pub async fn forget_account(
         return Err(AppError::new("invalid_input", "معرّف الحساب غير صالح."));
     }
     state.cancel_active_turn();
+    state.cancel_pending_print();
     // Serialise with in-flight syncs so a background/foreground sync racing
     // with deletion can never recreate the account or its related data.
     let _guard = crate::state::sync_lock().lock().await;

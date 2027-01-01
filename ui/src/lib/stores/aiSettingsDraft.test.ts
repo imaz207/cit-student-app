@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
+import { app } from './app.svelte';
 import { assistant, defaultAiSettings } from './assistant.svelte';
 import { AiSettingsDraft, cloneSettings } from './aiSettingsDraft.svelte';
 
 afterEach(() => {
+  app.lockLocal();
+  app.locked = false;
   assistant.reset();
   vi.restoreAllMocks();
 });
@@ -122,5 +125,28 @@ describe('AiSettingsDraft', () => {
     await Promise.resolve();
     expect(spy).toHaveBeenCalledTimes(2);
     expect(draft.keyExists).toBe(true);
+  });
+
+  it('drops a saved key result and toast if the app locks while saving', async () => {
+    assistant.settings = defaultAiSettings();
+    const draft = new AiSettingsDraft();
+    draft.loaded = true;
+    draft.draft.providerId = 'p1';
+    draft.keyInput = 'sk-test-key';
+    let resolveSave!: (value: boolean) => void;
+    const pendingSave = new Promise<boolean>((resolve) => {
+      resolveSave = resolve;
+    });
+    vi.spyOn(api, 'assistantSaveApiKey').mockReturnValue(pendingSave);
+    const toast = vi.spyOn(app, 'toast');
+
+    const pending = draft.saveKey();
+    app.lockLocal();
+    resolveSave(true);
+    await pending;
+
+    expect(toast).not.toHaveBeenCalled();
+    expect(assistant.hasApiKey).toBe(false);
+    expect(draft.keyInput).toBe('');
   });
 });

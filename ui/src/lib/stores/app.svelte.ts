@@ -460,13 +460,15 @@ class AppStore {
   }
 
   /** Persist a new absence threshold and recompute the per-course report. */
-  async setAbsenceThreshold(value: number): Promise<void> {
+  async setAbsenceThreshold(value: number): Promise<boolean> {
     const epoch = this.#epoch;
     const accountId = this.accountId;
+    if (!accountId || this.locked) return false;
     const saved = await api.studySettingsSet({ absenceThreshold: value });
-    if (!this.#isCurrentSession(epoch, accountId)) return;
+    if (!this.#isCurrentSession(epoch, accountId)) return false;
     this.study = saved;
     await this.loadStudy();
+    return this.#isCurrentSession(epoch, accountId);
   }
 
   async loadGpa(): Promise<void> {
@@ -685,7 +687,14 @@ class AppStore {
         return { ok: false, throttled: false, message: 'تعذّر التحقق من رمز PIN.' };
       }
       this.locked = false;
-      await this.#resumeAfterUnlock();
+      const resumed = await this.#resumeAfterUnlock();
+      if (!resumed) {
+        return {
+          ok: false,
+          throttled: false,
+          message: 'تعذّر فتح الجلسة. حاول مرة أخرى.',
+        };
+      }
       return { ok: true, throttled: false, message: '' };
     } catch (e) {
       // Never unlock on any error; distinguish throttling from wrong PIN and
@@ -707,25 +716,26 @@ class AppStore {
     }
   }
 
-  async #resumeAfterUnlock(): Promise<void> {
+  async #resumeAfterUnlock(): Promise<boolean> {
     const epoch = this.#epoch;
     try {
       const boot = await api.bootstrap();
-      if (epoch !== this.#epoch) return;
+      if (epoch !== this.#epoch) return false;
       this.accountId = boot.accountId;
       this.cached = boot.cached;
       await this.loadSecurity();
-      if (epoch !== this.#epoch) return;
+      if (epoch !== this.#epoch) return false;
     } catch (e) {
-      if (epoch !== this.#epoch) return;
+      if (epoch !== this.#epoch) return false;
       this.hasPin = true;
       this.lockLocal();
       this.toast('error', toApiError(e).message);
-      return;
+      return false;
     }
     // loadSecurity may have failed closed again; do not start the session.
-    if (this.locked) return;
+    if (this.locked) return false;
     await this.#startSession();
+    return epoch === this.#epoch && !this.locked;
   }
 
   /** Short Arabic description of the current screen for the AI assistant. */

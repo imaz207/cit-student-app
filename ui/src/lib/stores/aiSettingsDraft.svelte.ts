@@ -124,8 +124,10 @@ export class AiSettingsDraft {
     }
     try {
       await assistant.refreshState();
+      if (app.locked) return;
       this.loadError = null;
     } catch (e) {
+      if (app.locked) return;
       this.loadError = toApiError(e).message;
     }
     this.syncFromSaved();
@@ -162,6 +164,7 @@ export class AiSettingsDraft {
 
   reloadFromBackend = async (): Promise<void> => {
     await assistant.refreshState();
+    if (app.locked) return;
     this.draft = cloneSettings(assistant.settings);
     this.baseline = JSON.stringify(cloneSettings(assistant.settings));
     if (assistant.savedProviderId === this.draft.providerId) {
@@ -278,10 +281,12 @@ export class AiSettingsDraft {
     this.saving = true;
     try {
       await api.assistantSaveSettings(this.snap());
+      if (app.locked) return;
       await this.reloadFromBackend();
+      if (app.locked) return;
       app.toast('success', 'تم حفظ إعدادات المساعد.');
     } catch (e) {
-      app.toast('error', toApiError(e).message, 6000);
+      if (!app.locked) app.toast('error', toApiError(e).message, 6000);
     } finally {
       this.saving = false;
     }
@@ -298,7 +303,13 @@ export class AiSettingsDraft {
     this.keyMessage = null;
     this.confirmDeleteKey = false;
     try {
-      this.keyExists = await api.assistantSaveApiKey(this.draft.providerId, key);
+      const saved = await api.assistantSaveApiKey(this.draft.providerId, key);
+      if (app.locked) {
+        this.keyInput = '';
+        this.showKey = false;
+        return;
+      }
+      this.keyExists = saved;
       this.keyInput = '';
       this.showKey = false;
       if (assistant.savedProviderId === this.draft.providerId) {
@@ -310,7 +321,7 @@ export class AiSettingsDraft {
       };
       app.toast('success', 'تم حفظ مفتاح API.');
     } catch (e) {
-      this.keyMessage = { ok: false, text: toApiError(e).message };
+      if (!app.locked) this.keyMessage = { ok: false, text: toApiError(e).message };
     } finally {
       this.savingKey = false;
     }
@@ -321,7 +332,9 @@ export class AiSettingsDraft {
     this.savingKey = true;
     this.keyMessage = null;
     try {
-      this.keyExists = await api.assistantDeleteApiKey(this.draft.providerId);
+      const saved = await api.assistantDeleteApiKey(this.draft.providerId);
+      if (app.locked) return;
+      this.keyExists = saved;
       if (assistant.savedProviderId === this.draft.providerId) {
         assistant.hasApiKey = this.keyExists;
       }
@@ -329,7 +342,7 @@ export class AiSettingsDraft {
       this.keyMessage = { ok: true, text: 'تم حذف المفتاح من هذا الجهاز.' };
       app.toast('success', 'تم حذف المفتاح.');
     } catch (e) {
-      this.keyMessage = { ok: false, text: toApiError(e).message };
+      if (!app.locked) this.keyMessage = { ok: false, text: toApiError(e).message };
     } finally {
       this.savingKey = false;
     }
@@ -354,6 +367,7 @@ export class AiSettingsDraft {
     this.testing = true;
     try {
       const check = await api.assistantTestConnection(this.snap(), key || null);
+      if (app.locked) return;
       if (check.ok) {
         // Update only the local draft: testing must not persist the API key,
         // settings or model list. The user saves explicitly.
@@ -378,7 +392,9 @@ export class AiSettingsDraft {
         };
       }
     } catch (e) {
-      this.testState = { ok: false, message: toApiError(e).message, modelsCount: 0 };
+      if (!app.locked) {
+        this.testState = { ok: false, message: toApiError(e).message, modelsCount: 0 };
+      }
     } finally {
       this.testing = false;
     }
@@ -402,6 +418,7 @@ export class AiSettingsDraft {
     this.listing = true;
     try {
       const models = await api.assistantListModels(this.snap(), key || null);
+      if (app.locked) return;
       // Update the draft in place; fetching models must not save settings or
       // discard unsaved edits.
       this.draft.models = [...models];
@@ -414,7 +431,7 @@ export class AiSettingsDraft {
             : 'لم يُرجع المزوّد أي موديلات؛ اكتب اسم الموديل يدوياً.',
       };
     } catch (e) {
-      this.modelMessage = { ok: false, text: toApiError(e).message };
+      if (!app.locked) this.modelMessage = { ok: false, text: toApiError(e).message };
     } finally {
       this.listing = false;
     }

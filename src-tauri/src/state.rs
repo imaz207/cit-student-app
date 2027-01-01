@@ -90,9 +90,24 @@ impl AppState {
         }
     }
 
+    /// Cancel a pending PDF export window/job and remove any reserved target
+    /// file. Dropping the waiter wakes desktop export waits immediately.
+    pub fn cancel_pending_print(&self) {
+        let pending = {
+            let mut slot = self.print_ready.lock().unwrap_or_else(|e| e.into_inner());
+            slot.take()
+        };
+        if let Some(slot) = pending {
+            if let Some(target) = slot.target {
+                let _ = std::fs::remove_file(target.path);
+            }
+        }
+    }
+
     /// Engage the PIN lock and stop any assistant generation immediately.
     pub fn engage_lock(&self) {
         self.cancel_active_turn();
+        self.cancel_pending_print();
         self.set_locked(true);
     }
 }
