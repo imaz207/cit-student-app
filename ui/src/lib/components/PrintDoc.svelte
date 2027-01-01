@@ -17,8 +17,10 @@
     planStateKey,
     planStateLabel,
     splitSlot,
+    textOrNum,
     weekdayAr,
   } from '../format';
+  import { examDateParts, examDaysLabel } from '../examDates';
   import type { CachedData, Exam, PdfResult, TimetableCell } from '../types';
 
   let {
@@ -206,29 +208,8 @@
     return palette[h % palette.length];
   }
 
-  function dateParts(exam: Exam): { day: string; month: string; weekday: string; full: string } | null {
-    const d = parsePortalDate(exam.date);
-    if (!d) return null;
-    return {
-      day: String(d.getDate()),
-      month: AR_MONTHS[d.getMonth()] ?? '',
-      weekday: exam.weekday || weekdayAr(d),
-      full: formatDateObj(d),
-    };
-  }
-
-  function daysLabel(exam: Exam): string {
-    const days = daysUntilPortalDate(exam.date);
-    if (days === null) return '';
-    if (days < 0) return 'انتهى';
-    return countdownAr(days);
-  }
-
-  function textOrNum(text: string, num: number | null | undefined): string {
-    const t = (text ?? '').trim();
-    if (t.length > 0) return t;
-    return num === null || num === undefined ? '—' : fmtNum(num);
-  }
+  const dateParts = examDateParts;
+  const daysLabel = examDaysLabel;
 
   const nextExam = $derived.by(() => {
     const list = cached?.exams?.exams ?? [];

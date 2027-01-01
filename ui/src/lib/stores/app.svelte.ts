@@ -18,22 +18,30 @@ import {
   SECTION_KEYS,
   type AbsenceReport,
   type AccountRecord,
-  type Announcement,
   type CachedData,
-  type CalendarExportResult,
   type GpaOverview,
   type LoginResult,
   type NavigateEvent,
-  type PdfResult,
   type SectionKey,
   type SectionOutcome,
   type StudySettings,
   type SyncEvent,
   type SyncReport,
   type TodayBriefing,
-  type UpdateInfo,
 } from '../types';
 import { assistant } from './assistant.svelte';
+import {
+  PreferencesStore,
+  UI_SCALE_OPTIONS,
+  uiScaleValue,
+  type Theme,
+  type UiScale,
+} from './preferences.svelte';
+import { AnnouncementsStore } from './announcements.svelte';
+import { ExportStore, PRINTABLE_SCREENS } from './export.svelte';
+
+export { UI_SCALE_OPTIONS, uiScaleValue, PRINTABLE_SCREENS };
+export type { Theme, UiScale };
 
 export interface VerifyPinResult {
   ok: boolean;
@@ -71,20 +79,6 @@ export const SCREEN_TITLES: Record<Screen, string> = {
 
 const NAV_SCREENS = new Set<string>(Object.keys(SCREEN_TITLES));
 
-export type Theme = 'light' | 'dark';
-export type UiScale = 'normal' | 'large' | 'xlarge' | 'xxlarge';
-
-export const UI_SCALE_OPTIONS: { value: UiScale; label: string; percent: number; scale: number }[] = [
-  { value: 'normal', label: 'عادي', percent: 100, scale: 1 },
-  { value: 'large', label: 'كبير', percent: 110, scale: 1.1 },
-  { value: 'xlarge', label: 'أكبر', percent: 120, scale: 1.2 },
-  { value: 'xxlarge', label: 'ضخم', percent: 130, scale: 1.3 },
-];
-
-export function uiScaleValue(scale: UiScale): number {
-  return UI_SCALE_OPTIONS.find((o) => o.value === scale)?.scale ?? 1;
-}
-
 export interface Toast {
   id: number;
   kind: 'success' | 'error' | 'info';
@@ -112,40 +106,71 @@ export interface TimetableFocus {
   nonce: number;
 }
 
-const THEME_KEY = 'cit.theme';
-const UI_SCALE_KEY = 'cit.uiScale';
-const PHOTO_KEY = 'cit.showPhoto';
-const CHECK_UPDATES_KEY = 'cit.checkUpdates';
-const DISMISSED_UPDATE_KEY = 'cit.dismissedUpdate';
-
-/** Screens that have a designed PDF export. */
-export const PRINTABLE_SCREENS = new Set<string>([
-  'dashboard',
-  'timetable',
-  'exams',
-  'courses',
-  'transcript',
-  'plan',
-  'contact',
-  'result',
-]);
-
 class AppStore {
   booted = $state(false);
   accountId = $state<string | null>(null);
   cached = $state<CachedData | null>(null);
   screen = $state<Screen>('dashboard');
-  theme = $state<Theme>('light');
+
+  #prefs = new PreferencesStore((message) => this.toast('error', message, 5000));
+  #announcements = new AnnouncementsStore(
+    () => this.locked,
+    (kind, message, timeout) => this.toast(kind, message, timeout),
+  );
+  #exports = new ExportStore({
+    getScreen: () => this.screen,
+    isLocked: () => this.locked,
+    isAndroid: () => this.isAndroid,
+    getTheme: () => this.theme,
+    onError: (message, timeout) => this.toast('error', message, timeout),
+  });
+
+  get theme(): Theme {
+    return this.#prefs.theme;
+  }
+  set theme(value: Theme) {
+    this.#prefs.theme = value;
+  }
+
   /** UI scale / font-size preference (remembered on this device). */
-  uiScale = $state<UiScale>('normal');
+  get uiScale(): UiScale {
+    return this.#prefs.uiScale;
+  }
+  set uiScale(value: UiScale) {
+    this.#prefs.uiScale = value;
+  }
+
   /** Whether the profile photo is shown (remembered on this device). */
-  showPhoto = $state(true);
+  get showPhoto(): boolean {
+    return this.#prefs.showPhoto;
+  }
+  set showPhoto(value: boolean) {
+    this.#prefs.showPhoto = value;
+  }
+
   /** Whether the app checks GitHub for a newer release on launch. */
-  checkUpdates = $state(true);
+  get checkUpdates(): boolean {
+    return this.#prefs.checkUpdates;
+  }
+  set checkUpdates(value: boolean) {
+    this.#prefs.checkUpdates = value;
+  }
+
   /** Latest release info returned by the background check (if any). */
-  updateInfo = $state<UpdateInfo | null>(null);
+  get updateInfo() {
+    return this.#prefs.updateInfo;
+  }
+  set updateInfo(value) {
+    this.#prefs.updateInfo = value;
+  }
+
   /** Version the user dismissed the update banner for (remembered). */
-  dismissedUpdate = $state<string | null>(null);
+  get dismissedUpdate(): string | null {
+    return this.#prefs.dismissedUpdate;
+  }
+  set dismissedUpdate(value: string | null) {
+    this.#prefs.dismissedUpdate = value;
+  }
 
   // Floating assistant widget (bottom-left dock).
   chatOpen = $state(false);
@@ -158,10 +183,25 @@ class AppStore {
   mobileMoreOpen = $state(false);
 
   // PDF export state.
-  pdfBusy = $state(false);
-  pdfResult = $state<PdfResult | null>(null);
+  get pdfBusy(): boolean {
+    return this.#exports.pdfBusy;
+  }
+  set pdfBusy(value: boolean) {
+    this.#exports.pdfBusy = value;
+  }
+  get pdfResult() {
+    return this.#exports.pdfResult;
+  }
+  set pdfResult(value) {
+    this.#exports.pdfResult = value;
+  }
   /** Android in-app print document currently being rendered. */
-  printRequest = $state<{ section: string; token: string } | null>(null);
+  get printRequest() {
+    return this.#exports.printRequest;
+  }
+  set printRequest(value) {
+    this.#exports.printRequest = value;
+  }
 
   toasts = $state<Toast[]>([]);
 
@@ -191,17 +231,48 @@ class AppStore {
   absence = $state<AbsenceReport | null>(null);
   briefing = $state<TodayBriefing | null>(null);
   gpa = $state<GpaOverview | null>(null);
-  announcements = $state<Announcement[]>([]);
-  announcementsCheckedAt = $state<number | null>(null);
-  announcementsSyncing = $state(false);
-  announcementsError = $state<string | null>(null);
+
+  get announcements() {
+    return this.#announcements.items;
+  }
+  set announcements(value) {
+    this.#announcements.items = value;
+  }
+  get announcementsCheckedAt(): number | null {
+    return this.#announcements.checkedAt;
+  }
+  set announcementsCheckedAt(value: number | null) {
+    this.#announcements.checkedAt = value;
+  }
+  get announcementsSyncing(): boolean {
+    return this.#announcements.syncing;
+  }
+  set announcementsSyncing(value: boolean) {
+    this.#announcements.syncing = value;
+  }
+  get announcementsError(): string | null {
+    return this.#announcements.error;
+  }
+  set announcementsError(value: string | null) {
+    this.#announcements.error = value;
+  }
 
   // Quick search palette (Ctrl+K).
   quickSearchOpen = $state(false);
 
   // Calendar (.ics) export state.
-  calendarBusy = $state(false);
-  calendarResult = $state<CalendarExportResult | null>(null);
+  get calendarBusy(): boolean {
+    return this.#exports.calendarBusy;
+  }
+  set calendarBusy(value: boolean) {
+    this.#exports.calendarBusy = value;
+  }
+  get calendarResult() {
+    return this.#exports.calendarResult;
+  }
+  set calendarResult(value) {
+    this.#exports.calendarResult = value;
+  }
 
   #bound = false;
   #toastSeq = 0;
@@ -388,47 +459,16 @@ class AppStore {
   }
 
   async loadAnnouncements(): Promise<void> {
-    if (this.locked) return;
-    try {
-      const cache = await api.announcementsCached();
-      this.announcements = cache.items;
-      this.announcementsCheckedAt = cache.lastCheckedAt;
-    } catch {
-      /* keep the previous snapshot */
-    }
+    await this.#announcements.load();
   }
 
   /** Fetch the official announcements board (public data from cit.edu.ly). */
   async syncAnnouncements(manual = false): Promise<void> {
-    if (this.announcementsSyncing || this.locked) return;
-    this.announcementsSyncing = true;
-    this.announcementsError = null;
-    try {
-      const res = await api.announcementsSync();
-      this.announcements = res.items;
-      this.announcementsCheckedAt = res.checkedAt;
-      if (manual) {
-        const n = res.newIds.length;
-        this.toast(
-          'success',
-          n > 0 ? `تم تحديث الإعلانات — ${n} ${n === 1 ? 'إعلان جديد' : 'إعلانات جديدة'}.` : 'تم تحديث الإعلانات.',
-        );
-      }
-    } catch (e) {
-      const err = toApiError(e);
-      this.announcementsError = err.message;
-      if (manual) this.toast('error', err.message, 6000);
-    } finally {
-      this.announcementsSyncing = false;
-    }
+    await this.#announcements.sync(manual);
   }
 
   async openAnnouncement(id: number): Promise<void> {
-    try {
-      await api.announcementsOpen(id);
-    } catch (e) {
-      this.toast('error', toApiError(e).message, 6000);
-    }
+    await this.#announcements.open(id);
   }
 
   focusAnnouncement(id: number): void {
@@ -439,37 +479,15 @@ class AppStore {
   // ---------------------------------------------------------- calendar .ics
 
   async exportCalendar(kind: 'timetable' | 'exams'): Promise<void> {
-    if (this.calendarBusy) return;
-    this.calendarBusy = true;
-    try {
-      const res = await api.calendarExport(kind);
-      this.calendarResult = res;
-    } catch (e) {
-      this.toast('error', toApiError(e).message, 6500);
-    } finally {
-      this.calendarBusy = false;
-    }
+    await this.#exports.exportCalendar(kind);
   }
 
   async openCalendarResult(): Promise<void> {
-    const res = this.calendarResult;
-    if (!res || this.locked) return;
-    try {
-      await api.openExportedFile(res.path);
-      this.calendarResult = null;
-    } catch (e) {
-      this.toast('error', toApiError(e).message, 6000);
-    }
+    await this.#exports.openCalendarResult();
   }
 
   async shareCalendarResult(): Promise<void> {
-    const res = this.calendarResult;
-    if (!res || this.locked) return;
-    try {
-      await api.shareExportedFile(res.path);
-    } catch (e) {
-      this.toast('error', toApiError(e).message, 6000);
-    }
+    await this.#exports.shareCalendarResult();
   }
 
   // ----------------------------------------------------------- quick search
@@ -693,159 +711,71 @@ class AppStore {
 
 
 
-  // ----------------------------------------------------------------- theme
+  // ------------------------------------------------------- device preferences
+
+  get updateAvailable(): boolean {
+    return this.#prefs.updateAvailable;
+  }
 
   applyStoredTheme(): void {
-    let saved: string | null = null;
-    try {
-      saved = localStorage.getItem(THEME_KEY);
-    } catch {
-      saved = null;
-    }
-    const prefersDark =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches;
-    this.theme = saved === 'dark' || saved === 'light' ? saved : prefersDark ? 'dark' : 'light';
-    this.applyTheme();
+    this.#prefs.applyStoredTheme();
   }
 
   applyTheme(): void {
-    document.documentElement.dataset.theme = this.theme;
-    document.documentElement.style.colorScheme = this.theme;
+    this.#prefs.applyTheme();
   }
 
   setTheme(theme: Theme): void {
-    this.theme = theme;
-    try {
-      localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      /* storage may be unavailable */
-    }
-    this.applyTheme();
+    this.#prefs.setTheme(theme);
   }
 
   toggleTheme(): void {
-    this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
+    this.#prefs.toggleTheme();
   }
 
-  // --------------------------------------------------------------- UI scale
-
   applyStoredScale(): void {
-    let saved: string | null = null;
-    try {
-      saved = localStorage.getItem(UI_SCALE_KEY);
-    } catch {
-      saved = null;
-    }
-    const valid = UI_SCALE_OPTIONS.some((o) => o.value === saved);
-    this.uiScale = valid ? (saved as UiScale) : 'normal';
-    this.applyScale();
+    this.#prefs.applyStoredScale();
   }
 
   applyScale(): void {
-    const root = document.documentElement;
-    root.dataset.uiScale = this.uiScale;
-    root.style.setProperty('--ui-scale', String(uiScaleValue(this.uiScale)));
+    this.#prefs.applyScale();
   }
 
   setUiScale(scale: UiScale): void {
-    if (!UI_SCALE_OPTIONS.some((o) => o.value === scale)) return;
-    this.uiScale = scale;
-    try {
-      localStorage.setItem(UI_SCALE_KEY, scale);
-    } catch {
-      /* storage may be unavailable */
-    }
-    this.applyScale();
+    this.#prefs.setUiScale(scale);
   }
 
-  // ------------------------------------------------------- profile photo
-
   applyStoredPhoto(): void {
-    let saved: string | null = null;
-    try {
-      saved = localStorage.getItem(PHOTO_KEY);
-    } catch {
-      saved = null;
-    }
-    this.showPhoto = saved !== '0';
-    this.applyPhotoVisibility();
+    this.#prefs.applyStoredPhoto();
   }
 
   applyPhotoVisibility(): void {
-    document.documentElement.dataset.photo = this.showPhoto ? 'on' : 'off';
+    this.#prefs.applyPhotoVisibility();
   }
 
   setShowPhoto(show: boolean): void {
-    this.showPhoto = show;
-    try {
-      localStorage.setItem(PHOTO_KEY, show ? '1' : '0');
-    } catch {
-      /* storage may be unavailable */
-    }
-    this.applyPhotoVisibility();
-  }
-
-  // -------------------------------------------------------------- updates
-
-  get updateAvailable(): boolean {
-    const info = this.updateInfo;
-    return !!info && info.available && info.latestVersion !== this.dismissedUpdate;
+    this.#prefs.setShowPhoto(show);
   }
 
   applyStoredUpdatePrefs(): void {
-    try {
-      this.checkUpdates = localStorage.getItem(CHECK_UPDATES_KEY) !== '0';
-      this.dismissedUpdate = localStorage.getItem(DISMISSED_UPDATE_KEY);
-    } catch {
-      this.checkUpdates = true;
-      this.dismissedUpdate = null;
-    }
+    this.#prefs.applyStoredUpdatePrefs();
   }
 
   setCheckUpdates(enabled: boolean): void {
-    this.checkUpdates = enabled;
-    try {
-      localStorage.setItem(CHECK_UPDATES_KEY, enabled ? '1' : '0');
-    } catch {
-      /* storage may be unavailable */
-    }
-    if (enabled) {
-      void this.checkUpdate();
-    } else {
-      this.updateInfo = null;
-    }
+    this.#prefs.setCheckUpdates(enabled);
   }
 
   /** Anonymous check of the public GitHub releases feed (silent on failure). */
   async checkUpdate(): Promise<void> {
-    if (!this.checkUpdates) return;
-    try {
-      const info = await api.checkUpdate();
-      this.updateInfo = info.available ? info : null;
-    } catch {
-      /* offline / rate-limited / disabled: nothing to show */
-    }
+    await this.#prefs.checkUpdate();
   }
 
   dismissUpdate(): void {
-    const version = this.updateInfo?.latestVersion;
-    if (!version) return;
-    this.dismissedUpdate = version;
-    try {
-      localStorage.setItem(DISMISSED_UPDATE_KEY, version);
-    } catch {
-      /* storage may be unavailable */
-    }
+    this.#prefs.dismissUpdate();
   }
 
   async openUpdate(): Promise<void> {
-    try {
-      await api.openLatestRelease();
-    } catch (e) {
-      this.toast('error', toApiError(e).message, 5000);
-    }
+    await this.#prefs.openUpdate();
   }
 
   // ---------------------------------------------------------------- toasts
@@ -911,60 +841,24 @@ class AppStore {
 
   /** Export the current screen as a branded PDF file. */
   async exportPdf(): Promise<void> {
-    const section = this.screen;
-    if (this.locked || this.pdfBusy || !PRINTABLE_SCREENS.has(section)) return;
-    this.pdfBusy = true;
-    this.printRequest = null;
-    try {
-      if (this.isAndroid) {
-        // Android renders PrintDoc.svelte in the current WebView; PrintDoc calls
-        // print_ready(token), which drives the native print adapter.
-        const ticket = await api.beginExportPdf(section, this.theme);
-        this.printRequest = { section, token: ticket.token };
-      } else {
-        const res = await api.exportPdf(section, this.theme);
-        this.pdfResult = res;
-        this.pdfBusy = false;
-      }
-    } catch (e) {
-      this.pdfBusy = false;
-      this.printRequest = null;
-      this.toast('error', toApiError(e).message, 6500);
-    }
+    await this.#exports.exportPdf();
   }
 
   /** Called by PrintDoc after the Android print adapter finished. */
-  finishAndroidPdf(res: PdfResult | null): void {
-    this.printRequest = null;
-    this.pdfBusy = false;
-    if (res) this.pdfResult = res;
+  finishAndroidPdf(res: import('../types').PdfResult | null): void {
+    this.#exports.finishAndroidPdf(res);
   }
 
   failAndroidPdf(message: string): void {
-    this.printRequest = null;
-    this.pdfBusy = false;
-    this.toast('error', message, 6500);
+    this.#exports.failAndroidPdf(message);
   }
 
   async openPdfResult(): Promise<void> {
-    const res = this.pdfResult;
-    if (!res || this.locked) return;
-    try {
-      await api.openExportedFile(res.path);
-      this.pdfResult = null;
-    } catch (e) {
-      this.toast('error', toApiError(e).message, 6000);
-    }
+    await this.#exports.openPdfResult();
   }
 
   async sharePdfResult(): Promise<void> {
-    const res = this.pdfResult;
-    if (!res || this.locked) return;
-    try {
-      await api.shareExportedFile(res.path);
-    } catch (e) {
-      this.toast('error', toApiError(e).message, 6000);
-    }
+    await this.#exports.sharePdfResult();
   }
 
   handleNavigate(ev: NavigateEvent): void {

@@ -13,105 +13,13 @@
     modelDisplayName,
     normalizeAr,
   } from '../format';
-  import {
-    SECTION_KEYS,
-    type AiSettings,
-    type ProviderPreset,
-    type RemindersSettings,
-    type ToolMode,
-  } from '../types';
+  import { SECTION_KEYS, type RemindersSettings } from '../types';
+  import { AiSettingsDraft, toolModes, type Note } from '../stores/aiSettingsDraft.svelte';
   import Icon from './Icon.svelte';
-
-  interface Note {
-    ok: boolean;
-    text: string;
-  }
-
-  interface TestState {
-    ok: boolean;
-    message: string;
-    modelsCount: number;
-  }
-
-  const toolModes: { value: ToolMode; label: string; desc: string }[] = [
-    {
-      value: 'auto',
-      label: 'تلقائي',
-      desc: 'يستخدم الأدوات إن دعمها المزوّد، وإلا يتحول تلقائياً لوضع السياق المختصر.',
-    },
-    {
-      value: 'on',
-      label: 'تشغيل دائماً',
-      desc: 'يُلزم المساعد باستخدام الأدوات. مناسب للمزوّدات التي تدعم استدعاء الأدوات.',
-    },
-    {
-      value: 'off',
-      label: 'إيقاف',
-      desc: 'بدون أدوات: يُرسل ملخص مختصر لبياناتك مع سؤالك في كل رسالة.',
-    },
-  ];
-
-  function cloneSettings(s: AiSettings): AiSettings {
-    return {
-      providerId: s.providerId,
-      baseUrl: s.baseUrl,
-      model: s.model,
-      toolMode: s.toolMode,
-      includeContact: s.includeContact,
-      redactPersonal: s.redactPersonal,
-      customInstructions: s.customInstructions,
-      models: [...s.models],
-      supportsTools: s.supportsTools,
-    };
-  }
 
   // ------------------------------------------------------------- assistant
 
-  let loaded = $state(assistant.settingsLoaded);
-  let loadError = $state<string | null>(null);
-  let draft = $state<AiSettings>(cloneSettings(assistant.settings));
-  let baseline = $state(JSON.stringify(cloneSettings(assistant.settings)));
-
-  let keyInput = $state('');
-  let showKey = $state(false);
-  let keyExists = $state(false);
-  let keyMessage = $state<Note | null>(null);
-  let confirmDeleteKey = $state(false);
-  let savingKey = $state(false);
-
-  let testing = $state(false);
-  let listing = $state(false);
-  let saving = $state(false);
-  let testState = $state<TestState | null>(null);
-  let modelMessage = $state<Note | null>(null);
-
-  let modelPickerOpen = $state(false);
-  let modelQuery = $state('');
-  let manualModel = $state(false);
-  let modelSearchInput = $state<HTMLInputElement | null>(null);
-
-  let keyCheckProvider = '';
-
-  const dirty = $derived(JSON.stringify(draft) !== baseline);
-  const currentPreset = $derived<ProviderPreset | null>(
-    assistant.presets.find((p) => p.id === draft.providerId) ?? null,
-  );
-  const isCustomProvider = $derived(currentPreset?.needsBaseUrl === true);
-  const keyPlaceholder = $derived(currentPreset?.keyPlaceholder || 'مفتاح API');
-  const hasProvider = $derived(draft.providerId.trim().length > 0);
-  const ready = $derived(
-    hasProvider && keyExists && draft.baseUrl.trim().length > 0 && draft.model.trim().length > 0,
-  );
-  const customCount = $derived(draft.customInstructions.length);
-  const modelLabel = $derived(draft.model ? modelDisplayName(draft.model) : '');
-  const showManualModel = $derived(manualModel || draft.models.length === 0);
-  const filteredModels = $derived.by(() => {
-    const q = normalizeAr(modelQuery);
-    if (!q) return draft.models;
-    return draft.models.filter(
-      (id) => normalizeAr(id).includes(q) || normalizeAr(modelDisplayName(id)).includes(q),
-    );
-  });
+  const ai = new AiSettingsDraft();
 
   // --------------------------------------------------------------- account
 
@@ -140,14 +48,6 @@
   }
 
   // ------------------------------------------------------------------ init
-
-  function syncFromSaved(): void {
-    draft = cloneSettings(assistant.settings);
-    baseline = JSON.stringify(cloneSettings(assistant.settings));
-    if (assistant.savedProviderId === draft.providerId) {
-      keyExists = assistant.hasApiKey;
-    }
-  }
 
   interface SettingsSection {
     key: string;
@@ -186,17 +86,7 @@
   }
 
   onMount(() => {
-    void (async () => {
-      if (!assistant.settingsLoaded) {
-        try {
-          await assistant.refreshState();
-        } catch (e) {
-          loadError = toApiError(e).message;
-        }
-        syncFromSaved();
-        loaded = true;
-      }
-    })();
+    void ai.ensureLoaded();
     void loadReminders();
     void app.loadSecurity();
   });
@@ -214,268 +104,14 @@
 
   // Check whether a key is stored whenever the selected provider changes.
   $effect(() => {
-    const pid = draft.providerId.trim();
-    if (!loaded) return;
-    if (!pid) {
-      keyCheckProvider = '';
-      keyExists = false;
-      return;
-    }
-    if (pid === keyCheckProvider) return;
-    keyCheckProvider = pid;
-    void (async () => {
-      try {
-        const has = await api.assistantHasApiKey(pid);
-        if (draft.providerId.trim() === pid) keyExists = has;
-      } catch {
-        /* ignore: treat as unknown / not stored */
-      }
-    })();
+    ai.checkStoredKey();
   });
-
-  function snap(): AiSettings {
-    return $state.snapshot(draft) as AiSettings;
-  }
-
-  async function reloadFromBackend(): Promise<void> {
-    await assistant.refreshState();
-    draft = cloneSettings(assistant.settings);
-    baseline = JSON.stringify(cloneSettings(assistant.settings));
-    if (assistant.savedProviderId === draft.providerId) {
-      keyExists = assistant.hasApiKey;
-    }
-    modelPickerOpen = false;
-    modelQuery = '';
-    manualModel = false;
-  }
-
-  // ------------------------------------------------------------ assistant UI
-
-  function selectProvider(providerId: string): void {
-    const p = assistant.presets.find((x) => x.id === providerId);
-    if (!p) {
-      draft.providerId = '';
-      draft.baseUrl = '';
-      draft.model = '';
-      draft.models = [];
-      draft.supportsTools = null;
-      keyExists = false;
-      keyCheckProvider = '';
-    } else {
-      if (draft.providerId === p.id) return;
-      draft.providerId = p.id;
-      draft.baseUrl = p.defaultBaseUrl;
-      draft.model = p.defaultModel;
-      draft.models = [];
-      draft.supportsTools = null;
-    }
-    manualModel = false;
-    modelPickerOpen = false;
-    modelQuery = '';
-    keyInput = '';
-    showKey = false;
-    keyMessage = null;
-    confirmDeleteKey = false;
-    testState = null;
-    modelMessage = null;
-  }
-
-  function chooseModel(id: string): void {
-    draft.model = id;
-    modelPickerOpen = false;
-    modelQuery = '';
-    manualModel = false;
-  }
-
-  function toggleModelPicker(): void {
-    modelPickerOpen = !modelPickerOpen;
-    if (modelPickerOpen) modelQuery = '';
-  }
-
-  function onWindowClick(e: MouseEvent): void {
-    if (!modelPickerOpen) return;
-    const el = e.target as HTMLElement | null;
-    if (!el || !el.closest('.model-picker')) modelPickerOpen = false;
-  }
-
-  function onWindowKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Escape' && modelPickerOpen) modelPickerOpen = false;
-  }
 
   $effect(() => {
-    if (modelPickerOpen && modelSearchInput) {
-      modelSearchInput.focus();
+    if (ai.modelPickerOpen && ai.modelSearchInput) {
+      ai.modelSearchInput.focus();
     }
   });
-
-  function discardChanges(): void {
-    draft = cloneSettings(assistant.settings);
-    baseline = JSON.stringify(cloneSettings(assistant.settings));
-    keyInput = '';
-    showKey = false;
-    keyMessage = null;
-    confirmDeleteKey = false;
-    testState = null;
-    modelMessage = null;
-    manualModel = false;
-    modelPickerOpen = false;
-    modelQuery = '';
-  }
-
-  async function saveSettings(): Promise<void> {
-    if (saving || !dirty) return;
-    if (!draft.providerId.trim()) {
-      app.toast('error', 'اختر مزوّد المساعد أولاً.', 4500);
-      return;
-    }
-    saving = true;
-    try {
-      await api.assistantSaveSettings(snap());
-      await reloadFromBackend();
-      app.toast('success', 'تم حفظ إعدادات المساعد.');
-    } catch (e) {
-      app.toast('error', toApiError(e).message, 6000);
-    } finally {
-      saving = false;
-    }
-  }
-
-  async function saveKey(): Promise<void> {
-    const key = keyInput.trim();
-    if (!key || savingKey) return;
-    if (!draft.providerId.trim()) {
-      keyMessage = { ok: false, text: 'اختر المزوّد أولاً.' };
-      return;
-    }
-    savingKey = true;
-    keyMessage = null;
-    confirmDeleteKey = false;
-    try {
-      keyExists = await api.assistantSaveApiKey(draft.providerId, key);
-      keyInput = '';
-      showKey = false;
-      if (assistant.savedProviderId === draft.providerId) {
-        assistant.hasApiKey = keyExists;
-      }
-      keyMessage = {
-        ok: true,
-        text: `تم حفظ المفتاح في ${app.isAndroid ? 'Android Keystore' : 'Windows Credential Manager'}.`,
-      };
-      app.toast('success', 'تم حفظ مفتاح API.');
-    } catch (e) {
-      keyMessage = { ok: false, text: toApiError(e).message };
-    } finally {
-      savingKey = false;
-    }
-  }
-
-  async function deleteKey(): Promise<void> {
-    if (savingKey) return;
-    savingKey = true;
-    keyMessage = null;
-    try {
-      keyExists = await api.assistantDeleteApiKey(draft.providerId);
-      if (assistant.savedProviderId === draft.providerId) {
-        assistant.hasApiKey = keyExists;
-      }
-      confirmDeleteKey = false;
-      keyMessage = { ok: true, text: 'تم حذف المفتاح من هذا الجهاز.' };
-      app.toast('success', 'تم حذف المفتاح.');
-    } catch (e) {
-      keyMessage = { ok: false, text: toApiError(e).message };
-    } finally {
-      savingKey = false;
-    }
-  }
-
-  async function testConnection(): Promise<void> {
-    if (testing || savingKey) return;
-    testState = null;
-    if (!draft.providerId.trim()) {
-      testState = { ok: false, message: 'اختر المزوّد أولاً.', modelsCount: 0 };
-      return;
-    }
-    const key = keyInput.trim();
-    if (!key && !keyExists) {
-      testState = {
-        ok: false,
-        message: 'أدخل مفتاح API أولاً (أو احفظه) ثم أعد اختبار الاتصال.',
-        modelsCount: 0,
-      };
-      return;
-    }
-    testing = true;
-    try {
-      const check = await api.assistantTestConnection(snap(), key || null);
-      if (check.ok) {
-        // Update only the local draft: testing must not persist the API key,
-        // settings or model list. The user saves explicitly.
-        if (check.models.length > 0) {
-          draft.models = [...check.models];
-          if (!draft.model.trim()) draft.model = check.models[0];
-        }
-        const base = check.message || 'تم الاتصال بالمزوّد بنجاح.';
-        const modelsNote =
-          check.models.length > 0 ? ` تم العثور على ${check.models.length} موديل.` : '';
-        testState = {
-          ok: true,
-          message: `${base}${modelsNote} احفظ الإعدادات والمفتاح لتثبيت التغييرات.`,
-          modelsCount: check.models.length,
-        };
-        app.toast('success', 'تم الاتصال بالمزوّد بنجاح.');
-      } else {
-        testState = {
-          ok: false,
-          message: check.message || 'فشل الاتصال بالمزوّد. تحقق من العنوان والمفتاح.',
-          modelsCount: 0,
-        };
-      }
-    } catch (e) {
-      testState = { ok: false, message: toApiError(e).message, modelsCount: 0 };
-    } finally {
-      testing = false;
-    }
-  }
-
-  async function fetchModels(): Promise<void> {
-    if (listing || testing) return;
-    modelMessage = null;
-    if (!draft.providerId.trim()) {
-      modelMessage = { ok: false, text: 'اختر المزوّد أولاً.' };
-      return;
-    }
-    const key = keyInput.trim();
-    if (!key && !keyExists) {
-      modelMessage = {
-        ok: false,
-        text: 'أدخل مفتاح API أولاً (أو احفظه) ثم اجلب قائمة الموديلات.',
-      };
-      return;
-    }
-    listing = true;
-    try {
-      const models = await api.assistantListModels(snap(), key || null);
-      // Update the draft in place; fetching models must not save settings or
-      // discard unsaved edits.
-      draft.models = [...models];
-      if (models.length > 0 && !draft.model.trim()) draft.model = models[0];
-      modelMessage = {
-        ok: true,
-        text:
-          models.length > 0
-            ? `تم جلب ${models.length} موديل من المزوّد. اختر واحداً من حقل الموديل ثم احفظ الإعدادات.`
-            : 'لم يُرجع المزوّد أي موديلات؛ اكتب اسم الموديل يدوياً.',
-      };
-    } catch (e) {
-      modelMessage = { ok: false, text: toApiError(e).message };
-    } finally {
-      listing = false;
-    }
-  }
-
-  function retryTools(): void {
-    draft.supportsTools = null;
-  }
 
   // ------------------------------------------------------------ account UI
 
@@ -704,7 +340,7 @@
   }
 </script>
 
-<svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
+<svelte:window onclick={ai.onWindowClick} onkeydown={ai.onWindowKeydown} />
 
 <div class="page settings-page">
   {#if app.isMobile}
@@ -1439,8 +1075,8 @@
   <section class={{ card: true, 'settings-section': true, active: activeSection === 'assistant' }}>
     <div class="card-head">
       <div class="card-title"><Icon name="sparkles" size={18} /> المساعد الذكي</div>
-      {#if loaded}
-        {#if ready}
+      {#if ai.loaded}
+        {#if ai.ready}
           <span class="chip chip-success"><Icon name="check" size={12} /> جاهز للاستخدام</span>
         {:else}
           <span class="chip chip-warn"><Icon name="alert" size={12} /> يحتاج إكمال الإعداد</span>
@@ -1448,23 +1084,23 @@
       {/if}
     </div>
 
-    {#if loadError}
+    {#if ai.loadError}
       <div class="result-box is-error" role="alert">
         <Icon name="alert" size={17} />
         <div class="result-text">
-          <div>تعذّر تحميل إعدادات المساعد: {loadError}</div>
+          <div>تعذّر تحميل إعدادات المساعد: {ai.loadError}</div>
           <button
             type="button"
             class="btn btn-outline btn-sm retry-btn"
             onclick={() => {
-              loadError = null;
+              ai.loadError = null;
               void (async () => {
                 try {
                   await assistant.refreshState();
-                  syncFromSaved();
-                  loaded = true;
+                  ai.syncFromSaved();
+                  ai.loaded = true;
                 } catch (e) {
-                  loadError = toApiError(e).message;
+                  ai.loadError = toApiError(e).message;
                 }
               })();
             }}
@@ -1473,7 +1109,7 @@
           </button>
         </div>
       </div>
-    {:else if !loaded}
+    {:else if !ai.loaded}
       <div class="load-row"><span class="spinner"></span> جارٍ تحميل إعدادات المساعد…</div>
     {:else}
       <p class="lead muted">
@@ -1490,8 +1126,8 @@
               <select
                 id="ai-provider"
                 class="select provider-select"
-                value={draft.providerId}
-                onchange={(e) => selectProvider((e.target as HTMLSelectElement).value)}
+                value={ai.draft.providerId}
+                onchange={(e) => ai.selectProvider((e.target as HTMLSelectElement).value)}
               >
                 <option value="">— اختر المزوّد —</option>
                 {#each assistant.presets as p (p.id)}
@@ -1502,12 +1138,12 @@
                 <Icon name="chevron-down" size={16} />
               </span>
             </div>
-            {#if currentPreset && !isCustomProvider}
-              <span class="provider-url ltr" title="عنوان الخدمة">{currentPreset.defaultBaseUrl}</span>
+            {#if ai.currentPreset && !ai.isCustomProvider}
+              <span class="provider-url ltr" title="عنوان الخدمة">{ai.currentPreset.defaultBaseUrl}</span>
             {/if}
           </div>
-          {#if currentPreset}
-            <p class="hint provider-desc">{currentPreset.descriptionAr}</p>
+          {#if ai.currentPreset}
+            <p class="hint provider-desc">{ai.currentPreset.descriptionAr}</p>
           {:else}
             <p class="hint provider-desc">
               اختر المزوّد الذي تريد استخدامه؛ لا يُحدَّد أي مزوّد أو موديل تلقائياً.
@@ -1515,7 +1151,7 @@
           {/if}
         </div>
 
-        {#if isCustomProvider}
+        {#if ai.isCustomProvider}
           <div class="field">
             <label class="label" for="ai-base-url">عنوان الخدمة (Base URL)</label>
             <input
@@ -1523,7 +1159,7 @@
               class="input input-ltr"
               type="url"
               placeholder="https://example.com/v1"
-              bind:value={draft.baseUrl}
+              bind:value={ai.draft.baseUrl}
               autocomplete="off"
               spellcheck="false"
             />
@@ -1539,25 +1175,25 @@
           <div class="label-row">
             <label class="label" for="ai-model">الموديل</label>
             <div class="model-head-actions">
-              {#if draft.models.length > 0}
+              {#if ai.draft.models.length > 0}
                 <button
                   type="button"
                   class="link-btn"
                   onclick={() => {
-                    manualModel = !manualModel;
-                    modelPickerOpen = false;
+                    ai.manualModel = !ai.manualModel;
+                    ai.modelPickerOpen = false;
                   }}
                 >
-                  {manualModel ? 'اختيار من القائمة' : 'إدخال يدوي'}
+                  {ai.manualModel ? 'اختيار من القائمة' : 'إدخال يدوي'}
                 </button>
               {/if}
               <button
                 type="button"
                 class="btn btn-outline btn-sm"
-                onclick={fetchModels}
-                disabled={!hasProvider || listing || testing || savingKey}
+                onclick={ai.fetchModels}
+                disabled={!ai.hasProvider || ai.listing || ai.testing || ai.savingKey}
               >
-                {#if listing}
+                {#if ai.listing}
                   <span class="spinner spinner-sm"></span>
                   جارٍ الجلب…
                 {:else}
@@ -1567,19 +1203,19 @@
             </div>
           </div>
 
-          {#if showManualModel}
+          {#if ai.showManualModel}
             <input
               id="ai-model"
               class="input input-ltr"
               type="text"
-              placeholder={hasProvider ? 'معرّف الموديل من المزوّد' : 'اختر المزوّد أولاً'}
-              bind:value={draft.model}
+              placeholder={ai.hasProvider ? 'معرّف الموديل من المزوّد' : 'اختر المزوّد أولاً'}
+              bind:value={ai.draft.model}
               autocomplete="off"
               spellcheck="false"
-              disabled={!hasProvider}
+              disabled={!ai.hasProvider}
             />
             <p class="hint">
-              {#if draft.models.length === 0}
+              {#if ai.draft.models.length === 0}
                 اضغط «جلب الموديلات» لعرض أسماء الموديلات المتاحة واختيار واحد منها، أو اكتب المعرّف يدوياً.
               {:else}
                 اكتب معرّف الموديل كما يظهر في لوحة المزوّد.
@@ -1589,29 +1225,29 @@
             <div class="model-picker">
               <button
                 type="button"
-                class={{ 'model-trigger': true, open: modelPickerOpen }}
-                onclick={toggleModelPicker}
+                class={{ 'model-trigger': true, open: ai.modelPickerOpen }}
+                onclick={ai.toggleModelPicker}
                 aria-haspopup="listbox"
-                aria-expanded={modelPickerOpen}
-                disabled={!hasProvider}
+                aria-expanded={ai.modelPickerOpen}
+                disabled={!ai.hasProvider}
               >
-                {#if draft.model}
+                {#if ai.draft.model}
                   <span class="model-trigger-text">
-                    <span class="model-trigger-name">{modelLabel}</span>
-                    <span class="model-trigger-id ltr">{draft.model}</span>
+                    <span class="model-trigger-name">{ai.modelLabel}</span>
+                    <span class="model-trigger-id ltr">{ai.draft.model}</span>
                   </span>
                 {:else}
                   <span class="model-trigger-placeholder">اختر الموديل من القائمة…</span>
                 {/if}
                 <span
-                  class={{ 'model-trigger-chevron': true, open: modelPickerOpen }}
+                  class={{ 'model-trigger-chevron': true, open: ai.modelPickerOpen }}
                   aria-hidden="true"
                 >
                   <Icon name="chevron-down" size={16} />
                 </span>
               </button>
 
-              {#if modelPickerOpen}
+              {#if ai.modelPickerOpen}
                 <div class="model-panel" role="listbox" aria-label="قائمة الموديلات">
                   <div class="model-search">
                     <span class="search-ic"><Icon name="search" size={15} /></span>
@@ -1619,20 +1255,20 @@
                       class="input input-sm with-search"
                       type="text"
                       placeholder="ابحث بالاسم أو المعرّف…"
-                      bind:value={modelQuery}
-                      bind:this={modelSearchInput}
+                      bind:value={ai.modelQuery}
+                      bind:this={ai.modelSearchInput}
                       aria-label="بحث في الموديلات"
                     />
                   </div>
                   <div class="model-list">
-                    {#each filteredModels as id (id)}
-                      {let active = $derived(id === draft.model)}
+                    {#each ai.filteredModels as id (id)}
+                      {let active = $derived(id === ai.draft.model)}
                       <button
                         type="button"
                         class={{ 'model-opt': true, active }}
                         role="option"
                         aria-selected={active}
-                        onclick={() => chooseModel(id)}
+                        onclick={() => ai.chooseModel(id)}
                       >
                         <span class="model-opt-main">
                           <span class="model-opt-name">{modelDisplayName(id)}</span>
@@ -1647,19 +1283,19 @@
                     {/each}
                   </div>
                   <div class="model-panel-foot tiny faint">
-                    {filteredModels.length} من {draft.models.length} موديل متاح
+                    {ai.filteredModels.length} من {ai.draft.models.length} موديل متاح
                   </div>
                 </div>
               {/if}
             </div>
           {/if}
 
-          {#if modelMessage}
-            <div class={{ 'inline-note': true, 'is-ok': modelMessage.ok, 'is-error': !modelMessage.ok }}>
-              <Icon name={modelMessage.ok ? 'check' : 'alert'} size={14} />
-              <span>{modelMessage.text}</span>
+          {#if ai.modelMessage}
+            <div class={{ 'inline-note': true, 'is-ok': ai.modelMessage.ok, 'is-error': !ai.modelMessage.ok }}>
+              <Icon name={ai.modelMessage.ok ? 'check' : 'alert'} size={14} />
+              <span>{ai.modelMessage.text}</span>
             </div>
-          {:else if !showManualModel && draft.models.length > 0 && !draft.model}
+          {:else if !ai.showManualModel && ai.draft.models.length > 0 && !ai.draft.model}
             <p class="hint">اختر موديلاً من القائمة — تظهر الأسماء المعروضة ليسهل عليك الاختيار.</p>
           {/if}
         </div>
@@ -1667,7 +1303,7 @@
         <div class="field">
           <div class="label-row">
             <label class="label" for="ai-key">مفتاح API</label>
-            {#if keyExists}
+            {#if ai.keyExists}
               <span class="chip chip-success"><Icon name="check" size={12} /> محفوظ على هذا الجهاز</span>
             {:else}
               <span class="chip chip-warn">غير محفوظ</span>
@@ -1678,51 +1314,51 @@
               <input
                 id="ai-key"
                 class="input input-ltr with-action"
-                type={showKey ? 'text' : 'password'}
-                placeholder={keyPlaceholder}
-                bind:value={keyInput}
+                type={ai.showKey ? 'text' : 'password'}
+                placeholder={ai.keyPlaceholder}
+                bind:value={ai.keyInput}
                 autocomplete="off"
                 spellcheck="false"
-                disabled={!hasProvider || savingKey}
+                disabled={!ai.hasProvider || ai.savingKey}
               />
               <button
                 type="button"
                 class="key-eye"
-                onclick={() => (showKey = !showKey)}
-                title={showKey ? 'إخفاء المفتاح' : 'إظهار المفتاح'}
-                aria-label={showKey ? 'إخفاء المفتاح' : 'إظهار المفتاح'}
+                onclick={() => (ai.showKey = !ai.showKey)}
+                title={ai.showKey ? 'إخفاء المفتاح' : 'إظهار المفتاح'}
+                aria-label={ai.showKey ? 'إخفاء المفتاح' : 'إظهار المفتاح'}
               >
-                <Icon name={showKey ? 'eye-off' : 'eye'} size={16} />
+                <Icon name={ai.showKey ? 'eye-off' : 'eye'} size={16} />
               </button>
             </div>
             <button
               type="button"
               class="btn btn-outline"
-              onclick={saveKey}
-              disabled={!hasProvider || !keyInput.trim() || savingKey || testing}
+              onclick={ai.saveKey}
+              disabled={!ai.hasProvider || !ai.keyInput.trim() || ai.savingKey || ai.testing}
             >
-              {#if savingKey}
+              {#if ai.savingKey}
                 <span class="spinner spinner-sm"></span>
               {:else}
                 <Icon name="lock" size={15} />
               {/if}
               حفظ المفتاح
             </button>
-            {#if keyExists}
-              {#if confirmDeleteKey}
+            {#if ai.keyExists}
+              {#if ai.confirmDeleteKey}
                 <button
                   type="button"
                   class="btn btn-danger"
-                  onclick={deleteKey}
-                  disabled={savingKey}
+                  onclick={ai.deleteKey}
+                  disabled={ai.savingKey}
                 >
                   تأكيد الحذف
                 </button>
                 <button
                   type="button"
                   class="btn btn-ghost"
-                  onclick={() => (confirmDeleteKey = false)}
-                  disabled={savingKey}
+                  onclick={() => (ai.confirmDeleteKey = false)}
+                  disabled={ai.savingKey}
                 >
                   إلغاء
                 </button>
@@ -1730,18 +1366,18 @@
                 <button
                   type="button"
                   class="btn btn-ghost"
-                  onclick={() => (confirmDeleteKey = true)}
-                  disabled={savingKey || testing}
+                  onclick={() => (ai.confirmDeleteKey = true)}
+                  disabled={ai.savingKey || ai.testing}
                 >
                   <Icon name="trash" size={15} /> حذف المفتاح
                 </button>
               {/if}
             {/if}
           </div>
-          {#if keyMessage}
-            <div class={{ 'inline-note': true, 'is-ok': keyMessage.ok, 'is-error': !keyMessage.ok }}>
-              <Icon name={keyMessage.ok ? 'check' : 'alert'} size={14} />
-              <span>{keyMessage.text}</span>
+          {#if ai.keyMessage}
+            <div class={{ 'inline-note': true, 'is-ok': ai.keyMessage.ok, 'is-error': !ai.keyMessage.ok }}>
+              <Icon name={ai.keyMessage.ok ? 'check' : 'alert'} size={14} />
+              <span>{ai.keyMessage.text}</span>
             </div>
           {/if}
           <p class="hint">
@@ -1756,10 +1392,10 @@
         <button
           type="button"
           class="btn btn-soft"
-          onclick={testConnection}
-          disabled={!hasProvider || testing || savingKey || listing}
+          onclick={ai.testConnection}
+          disabled={!ai.hasProvider || ai.testing || ai.savingKey || ai.listing}
         >
-          {#if testing}
+          {#if ai.testing}
             <span class="spinner spinner-sm"></span>
             جارٍ الاختبار…
           {:else}
@@ -1769,12 +1405,12 @@
         <span class="hint">يتحقق من العنوان والمفتاح والموديل، ويحفظ الإعدادات عند النجاح.</span>
       </div>
 
-      {#if testState}
-        <div class={{ 'result-box': true, 'is-ok': testState.ok, 'is-error': !testState.ok }} role="status">
-          <Icon name={testState.ok ? 'check' : 'alert'} size={17} />
+      {#if ai.testState}
+        <div class={{ 'result-box': true, 'is-ok': ai.testState.ok, 'is-error': !ai.testState.ok }} role="status">
+          <Icon name={ai.testState.ok ? 'check' : 'alert'} size={17} />
           <div class="result-text">
-            <div>{testState.message}</div>
-            {#if testState.ok && testState.modelsCount === 0}
+            <div>{ai.testState.message}</div>
+            {#if ai.testState.ok && ai.testState.modelsCount === 0}
               <div class="tiny result-sub">
                 لم يُرجع المزوّد قائمة موديلات؛ إن كان اسم الموديل الذي كتبته صحيحاً فالاتصال جاهز.
               </div>
@@ -1790,13 +1426,13 @@
           <span class="label">طريقة استخدام الأدوات</span>
           <div class="mode-grid" role="radiogroup" aria-label="طريقة استخدام الأدوات">
             {#each toolModes as m (m.value)}
-              {let active = $derived(draft.toolMode === m.value)}
+              {let active = $derived(ai.draft.toolMode === m.value)}
               <button
                 type="button"
                 class={{ mode: true, active }}
                 role="radio"
                 aria-checked={active}
-                onclick={() => (draft.toolMode = m.value)}
+                onclick={() => (ai.draft.toolMode = m.value)}
               >
                 <span class="mode-head">
                   <span class={{ 'mode-radio': true, on: active }} aria-hidden="true"></span>
@@ -1809,14 +1445,14 @@
               </button>
             {/each}
           </div>
-          {#if draft.supportsTools === false}
+          {#if ai.draft.supportsTools === false}
             <div class="warn-box">
               <Icon name="alert" size={16} />
               <span>
                 سجّل التطبيق أن هذا المزوّد رفض استدعاء الأدوات في محاولة سابقة، لذا يعمل المساعد
                 الآن بوضع السياق المختصر.
               </span>
-              <button type="button" class="btn btn-outline btn-sm" onclick={retryTools}>
+              <button type="button" class="btn btn-outline btn-sm" onclick={ai.retryTools}>
                 إعادة المحاولة بالأدوات
               </button>
             </div>
@@ -1825,7 +1461,7 @@
 
         <div class="switch-list">
           <label class="switch switch-row">
-            <input type="checkbox" bind:checked={draft.redactPersonal} />
+            <input type="checkbox" bind:checked={ai.draft.redactPersonal} />
             <span class="switch-track"><span class="switch-thumb"></span></span>
             <span class="switch-text">
               <span class="switch-title">إخفاء حقول الهوية المنظّمة</span>
@@ -1838,7 +1474,7 @@
           </label>
 
           <label class="switch switch-row">
-            <input type="checkbox" bind:checked={draft.includeContact} />
+            <input type="checkbox" bind:checked={ai.draft.includeContact} />
             <span class="switch-track"><span class="switch-thumb"></span></span>
             <span class="switch-text">
               <span class="switch-title">السماح للمساعد بقراءة رسائل التواصل</span>
@@ -1853,7 +1489,7 @@
         <div class="field">
           <div class="label-row">
             <label class="label" for="ai-instructions">تعليمات إضافية للمساعد (اختياري)</label>
-            <span class="tiny faint num ltr">{customCount} / 2000</span>
+            <span class="tiny faint num ltr">{ai.customCount} / 2000</span>
           </div>
           <textarea
             id="ai-instructions"
@@ -1861,7 +1497,7 @@
             rows="3"
             maxlength="2000"
             placeholder="مثال: أجب باختصار، وركّز على الجدول والامتحانات، واذكر التواريخ دائماً."
-            bind:value={draft.customInstructions}
+            bind:value={ai.draft.customInstructions}
           ></textarea>
           <p class="hint">تُضاف هذه التعليمات إلى تعليمات المساعد الأساسية في كل محادثة.</p>
         </div>
@@ -1869,7 +1505,7 @@
 
       <div class="save-bar">
         <div class="save-state">
-          {#if dirty}
+          {#if ai.dirty}
             <span class="chip chip-warn"><Icon name="alert" size={12} /> لديك تغييرات غير محفوظة</span>
           {:else}
             <span class="chip chip-success"><Icon name="check" size={12} /> الإعدادات محفوظة</span>
@@ -1879,18 +1515,18 @@
           <button
             type="button"
             class="btn btn-ghost"
-            onclick={discardChanges}
-            disabled={!dirty || saving || testing || listing}
+            onclick={ai.discardChanges}
+            disabled={!ai.dirty || ai.saving || ai.testing || ai.listing}
           >
             إلغاء التغييرات
           </button>
           <button
             type="button"
             class="btn btn-primary"
-            onclick={saveSettings}
-            disabled={!dirty || !hasProvider || saving || testing || listing}
+            onclick={ai.saveSettings}
+            disabled={!ai.dirty || !ai.hasProvider || ai.saving || ai.testing || ai.listing}
           >
-            {#if saving}
+            {#if ai.saving}
               <span class="spinner spinner-sm"></span>
               جارٍ الحفظ…
             {:else}

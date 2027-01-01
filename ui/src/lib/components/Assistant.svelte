@@ -8,6 +8,7 @@
   import { renderMarkdown } from '../markdown';
   import type { Conversation } from '../types';
   import Icon from './Icon.svelte';
+  import AssistantHistoryPopover from './AssistantHistoryPopover.svelte';
 
   /** `compact` renders the small floating dock version (no side panel). */
   let { compact = false }: { compact?: boolean } = $props();
@@ -434,70 +435,17 @@
     </header>
 
     {#if compact && showHistory}
-      <div class="history-pop" role="dialog" aria-label="المحادثات">
-        <div class="history-head">
-          <span class="history-title"><Icon name="history" size={15} /> المحادثات</span>
-          <button
-            type="button"
-            class="btn btn-soft btn-sm"
-            onclick={newChat}
-            disabled={assistant.streaming}
-          >
-            <Icon name="plus" size={14} /> جديدة
-          </button>
-        </div>
-        <div class="history-list">
-          {#if convs.length === 0}
-            <div class="conv-empty small">
-              لا توجد محادثات بعد.<br />ابدأ بسؤال المساعد عن بياناتك.
-            </div>
-          {/if}
-          {#each convs as c (c.id)}
-            {let active = $derived(assistant.currentId === c.id)}
-            <div class={{ 'conv-item': true, active }}>
-              <button
-                type="button"
-                class="conv-main"
-                onclick={() => openConv(c.id)}
-                title={c.title}
-                disabled={assistant.streaming && !active}
-              >
-                <span class="conv-title">{c.title || 'محادثة'}</span>
-                <span class="conv-time">{formatRelativeShort(c.updatedAt)}</span>
-              </button>
-              {#if confirmId === c.id}
-                <div class="conv-confirm">
-                  <button type="button" class="btn btn-danger btn-sm" onclick={() => removeConv(c)}>
-                    حذف
-                  </button>
-                  <button
-                    type="button"
-                    class="icon-btn"
-                    onclick={() => (confirmId = null)}
-                    title="إلغاء"
-                    aria-label="إلغاء الحذف"
-                  >
-                    <Icon name="x" size={14} />
-                  </button>
-                </div>
-              {:else}
-                <div class="conv-actions">
-                  <button
-                    type="button"
-                    class="icon-btn danger"
-                    onclick={() => (confirmId = c.id)}
-                    title="حذف المحادثة"
-                    aria-label="حذف المحادثة"
-                    disabled={assistant.streaming && active}
-                  >
-                    <Icon name="trash" size={14} />
-                  </button>
-                </div>
-              {/if}
-            </div>
-          {/each}
-        </div>
-      </div>
+      <AssistantHistoryPopover
+        {convs}
+        currentId={assistant.currentId}
+        streaming={assistant.streaming}
+        {confirmId}
+        onNew={newChat}
+        onOpen={openConv}
+        onConfirm={(id) => (confirmId = id)}
+        onCancel={() => (confirmId = null)}
+        onDelete={removeConv}
+      />
     {/if}
 
     <div class="thread" bind:this={scroller} onscroll={onScroll}>
@@ -901,51 +849,6 @@
   .chat-head .icon-btn:hover:not(:disabled) {
     background: var(--bg-soft);
     color: var(--text);
-  }
-  .history-pop {
-    position: absolute;
-    z-index: 30;
-    top: 54px;
-    inset-inline-start: 8px;
-    inset-inline-end: 8px;
-    max-height: min(340px, 66%);
-    display: flex;
-    flex-direction: column;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-strong);
-    border-radius: 14px;
-    box-shadow: var(--shadow-lg);
-    overflow: hidden;
-    animation: fade-in 0.15s ease;
-  }
-  .history-head {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 10px 12px 8px;
-    border-bottom: 1px solid var(--border);
-  }
-  .history-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--text);
-  }
-  .history-title :global(.icon) {
-    color: var(--accent);
-  }
-  .history-list {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 6px 8px 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
   }
   .chat-head {
     flex: none;

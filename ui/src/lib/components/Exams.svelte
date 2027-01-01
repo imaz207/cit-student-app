@@ -1,15 +1,7 @@
 <script lang="ts">
   import { app } from '../stores/app.svelte';
-  import {
-    AR_MONTHS,
-    countdownAr,
-    daysUntilPortalDate,
-    fmtText,
-    formatDateObj,
-    normalizeAr,
-    parsePortalDate,
-    weekdayAr,
-  } from '../format';
+  import { countdownAr, daysUntilPortalDate, fmtText, normalizeAr } from '../format';
+  import { examDateParts, examDaysLabel } from '../examDates';
   import type { Exam } from '../types';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
@@ -64,23 +56,7 @@
         ),
   );
 
-  interface DateParts {
-    day: string;
-    month: string;
-    weekday: string;
-    full: string;
-  }
-
-  function dateParts(exam: Exam): DateParts | null {
-    const d = parsePortalDate(exam.date);
-    if (!d) return null;
-    return {
-      day: String(d.getDate()),
-      month: AR_MONTHS[d.getMonth()] ?? '',
-      weekday: exam.weekday || weekdayAr(d),
-      full: formatDateObj(d),
-    };
-  }
+  const dateParts = examDateParts;
 
   const upcoming = $derived.by(() => {
     for (const exam of exams) {
@@ -92,12 +68,7 @@
     return null;
   });
 
-  function daysLabel(exam: Exam): string {
-    const days = daysUntilPortalDate(exam.date);
-    if (days === null) return '';
-    if (days < 0) return 'انتهى';
-    return countdownAr(days);
-  }
+  const daysLabel = examDaysLabel;
 
   function countdownClass(exam: Exam): string {
     const days = daysUntilPortalDate(exam.date);

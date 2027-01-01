@@ -138,6 +138,13 @@ export function formatRelativeShort(ts: number): string {
 }
 
 /** Format a number without noisy floating point tails. */
+/** Prefer non-empty text, falling back to a formatted number or an em dash. */
+export function textOrNum(text: string, num: number | null | undefined): string {
+  const t = (text ?? '').trim();
+  if (t.length > 0) return t;
+  return num === null || num === undefined ? '—' : fmtNum(num);
+}
+
 export function fmtNum(value: number | null | undefined, maxDigits = 2): string {
   if (value === null || value === undefined || Number.isNaN(value)) return '—';
   if (Number.isInteger(value)) return String(value);

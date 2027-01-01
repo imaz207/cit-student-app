@@ -8,6 +8,7 @@
     fmtNum,
     fmtText,
     normalizeAr,
+    textOrNum,
   } from '../format';
   import type {
     AbsenceLevel,
@@ -139,12 +140,6 @@
       return null;
     }
     return clampPercent((total.earnedScore / total.maxScore) * 100);
-  }
-
-  function textOrNum(text: string, num: number | null | undefined): string {
-    const t = (text ?? '').trim();
-    if (t.length > 0) return t;
-    return num === null || num === undefined ? '—' : fmtNum(num);
   }
 
 </script>
